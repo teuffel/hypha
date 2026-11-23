@@ -48,6 +48,12 @@ const WS_URL = process.env.HYPHA_WS_URL ?? `${HYPHA_URL.replace(/^http/, "ws")}/
 const DB_PATH = join(ROOT, "graphs", GRAPH, "db.sqlite");
 const LOCK_PATH = join(ROOT, "graphs", GRAPH, "db-worker.lock");
 const NO_BOOTSTRAP = process.env.HYPHA_NO_BOOTSTRAP === "1";
+// The CLI only keeps a db-worker-node whose build revision matches its own; on a
+// mismatch it stops and respawns the worker on every call, and the respawned
+// worker runs without RTC sync. static/db-worker-node.js is overwritten by any
+// shadow-cljs dev build (e.g. `pnpm cljs:watch`), so use the release bundle in
+// dist/, which is built together with the CLI (see README).
+const WORKER_SCRIPT = process.env.LOGSEQ_DB_WORKER_NODE_SCRIPT ?? resolve(REPO, "dist", "db-worker-node.js");
 
 const log = (...m) => console.error("[hypha-mcp]", ...m);
 
@@ -64,7 +70,9 @@ function run(scriptArgs, { extraEnv } = {}) {
     child.stderr.on("data", (d) => (err += d));
     child.on("error", (e) => res({ ok: false, text: `spawn error: ${e.message}` }));
     child.on("close", (code) =>
-      res(code === 0 ? { ok: true, text: out.trim() || "(no output)" } : { ok: false, text: `exited ${code}\n${err.trim() || out.trim()}` }),
+      // On failure keep stdout too: the CLI prints its JSON error there, while
+      // stderr usually only carries Node warnings.
+      res(code === 0 ? { ok: true, text: out.trim() || "(no output)" } : { ok: false, text: [`exited ${code}`, out.trim(), err.trim()].filter(Boolean).join("\n") }),
     );
   });
 }
@@ -72,7 +80,10 @@ function run(scriptArgs, { extraEnv } = {}) {
 // Run the logseq CLI with graph/config/root-dir always applied (no bootstrap).
 // Spawns with the same node binary running this process (must be Node >= 22.5
 // for the worker's node:sqlite), so opencode launching us with node22 is enough.
-const runCliRaw = (args) => run([CLI, ...args, "--graph", GRAPH, "--config", CONFIG, "--root-dir", ROOT]);
+const runCliRaw = (args) =>
+  run([CLI, ...args, "--graph", GRAPH, "--config", CONFIG, "--root-dir", ROOT], {
+    extraEnv: { LOGSEQ_DB_WORKER_NODE_SCRIPT: WORKER_SCRIPT },
+  });
 
 // --- Self-bootstrap --------------------------------------------------------
 // Idempotent bring-up of the RTC-synced daemon. We do NOT pre-check status
@@ -152,6 +163,31 @@ async function runCli(args) {
   return runCliRaw(args);
 }
 
+// The worker can lose its RTC connection after bootstrap (restart, crash,
+// revision mismatch). A write then only lands in the local replica. So after
+// every write, check the sync state and restart sync if needed; that also
+// pushes the pending local change. If sync cannot be restarted, the caller
+// gets an error instead of a silent local-only write.
+async function ensureSyncOpen() {
+  const status = await runCliRaw(["sync", "status", "--output", "json"]);
+  if (status.ok && /"ws-state":"open"/.test(status.text)) return { ok: true };
+  log("sync not open after write, restarting sync...");
+  const start = await runCliRaw(["sync", "start", "--output", "json"]);
+  if (start.ok && /"ws-state":"open"/.test(start.text)) return { ok: true };
+  return { ok: false, text: start.text };
+}
+
+async function runCliWrite(args) {
+  const result = await runCli(args);
+  if (!result.ok) return result;
+  const sync = await ensureSyncOpen();
+  if (sync.ok) return result;
+  return {
+    ok: false,
+    text: `${result.text}\nWARNING: change saved only in the local replica, sync could not be restarted:\n${sync.text}`,
+  };
+}
+
 function mcpText({ ok, text }) {
   return { content: [{ type: "text", text }], ...(ok ? {} : { isError: true }) };
 }
@@ -200,11 +236,31 @@ server.registerTool(
   "get_page",
   {
     title: "Get Page",
-    description: "Get a page's content tree (blocks). A tag or property is also a page.",
-    inputSchema: { pageName: z.string().describe("The page's name") },
+    description:
+      "Get a page's content tree (blocks). A tag or property is also a page. " +
+      "Accepts the page name or its title as shown by list_pages (e.g. a journal title like 'Monday, 23.11.2026').",
+    inputSchema: { pageName: z.string().describe("The page's name or title") },
   },
-  async ({ pageName }) =>
-    mcpText(await runCli(["show", "--page", pageName, "--output", "json"])),
+  async ({ pageName }) => {
+    const byName = await runCli(["show", "--page", pageName, "--output", "json"]);
+    if (byName.ok || !byName.text.includes('"page-not-found"')) return mcpText(byName);
+    // `show --page` matches :block/name. For journals that is the internal date
+    // name (e.g. "nov 23rd, 2026"), not the displayed title from list_pages, so
+    // resolve the page by its exact title instead.
+    const query = await runCli([
+      "query",
+      "--query", "[:find [?e ...] :in $ ?title :where [?e :block/title ?title] [?e :block/name]]",
+      "--inputs", ednStringVector([pageName]),
+      "--output", "json",
+    ]);
+    if (!query.ok) return mcpText(query);
+    const ids = JSON.parse(query.text).data.result;
+    if (ids.length === 0) return mcpText(byName);
+    if (ids.length > 1) {
+      return mcpText({ ok: false, text: `get_page: title "${pageName}" matches several pages (db/ids ${ids.join(", ")}); use one id` });
+    }
+    return mcpText(await runCli(["show", "--id", String(ids[0]), "--output", "json"]));
+  },
 );
 
 server.registerTool(
@@ -326,7 +382,7 @@ server.registerTool(
     if (removeProperties?.length) args.push("--remove-properties", ednStringVector(removeProperties));
     pushOpt(args, "--parent", parent);
     if (removeParent) args.push("--remove-parent");
-    return mcpText(await runCli(args));
+    return mcpText(await runCliWrite(args));
   },
 );
 
@@ -347,7 +403,7 @@ server.registerTool(
     const hasId = id !== undefined && id !== null && String(id) !== "";
     const sel = hasId ? ["--id", String(id)] : page ? ["--page", page] : [];
     if (!sel.length) return mcpText({ ok: false, text: "rename_page: provide page or id" });
-    return mcpText(await runCli(["upsert", "page", ...sel, "--rename", to, "--output", "json"]));
+    return mcpText(await runCliWrite(["upsert", "page", ...sel, "--rename", to, "--output", "json"]));
   },
 );
 
@@ -374,7 +430,7 @@ server.registerTool(
     const args = ["upsert", "page", ...sel, "--output", "json"];
     if (removeParent) args.push("--remove-parent");
     else pushOpt(args, "--parent", parent);
-    return mcpText(await runCli(args));
+    return mcpText(await runCliWrite(args));
   },
 );
 
@@ -395,13 +451,13 @@ server.registerTool(
   async ({ content, targetPage, id, uuid }) => {
     const sel = entitySelector({ id, uuid });
     if (sel.length) {
-      return mcpText(await runCli(["upsert", "block", ...sel, "--content", content, "--output", "json"]));
+      return mcpText(await runCliWrite(["upsert", "block", ...sel, "--content", content, "--output", "json"]));
     }
     if (!targetPage) {
       return mcpText({ ok: false, text: "upsert_block: provide targetPage (create) or id/uuid (update)" });
     }
     return mcpText(
-      await runCli(["upsert", "block", "--target-page", targetPage, "--content", content, "--output", "json"]),
+      await runCliWrite(["upsert", "block", "--target-page", targetPage, "--content", content, "--output", "json"]),
     );
   },
 );
@@ -429,7 +485,7 @@ server.registerTool(
   async ({ targetPage, blocks }) => {
     if (!blocks.length) return mcpText({ ok: false, text: "upsert_blocks: blocks is empty" });
     return mcpText(
-      await runCli(["upsert", "block", "--target-page", targetPage, "--blocks", markdownBlockTree(blocks), "--output", "json"]),
+      await runCliWrite(["upsert", "block", "--target-page", targetPage, "--blocks", markdownBlockTree(blocks), "--output", "json"]),
     );
   },
 );
@@ -492,7 +548,7 @@ server.registerTool(
     pushOpt(args, "--priority", priority);
     pushOpt(args, "--scheduled", scheduled);
     pushOpt(args, "--deadline", deadline);
-    return mcpText(await runCli(args));
+    return mcpText(await runCliWrite(args));
   },
 );
 
@@ -525,7 +581,7 @@ server.registerTool(
   async ({ name, id }) => {
     const args = ["upsert", "tag", "--name", name, "--output", "json"];
     pushOpt(args, "--id", id);
-    return mcpText(await runCli(args));
+    return mcpText(await runCliWrite(args));
   },
 );
 
@@ -549,7 +605,7 @@ server.registerTool(
     const args = ["upsert", "block", ...sel, "--output", "json"];
     if (tags?.length) args.push("--update-tags", ednStringVector(tags));
     if (removeTags?.length) args.push("--remove-tags", ednStringVector(removeTags));
-    return mcpText(await runCli(args));
+    return mcpText(await runCliWrite(args));
   },
 );
 
@@ -589,7 +645,7 @@ server.registerTool(
     pushOpt(args, "--cardinality", cardinality);
     pushOpt(args, "--id", id);
     if (isPublic !== undefined) args.push("--public", String(isPublic));
-    return mcpText(await runCli(args));
+    return mcpText(await runCliWrite(args));
   },
 );
 
@@ -614,7 +670,7 @@ server.registerTool(
     if (!sel.length) return mcpText({ ok: false, text: "set_block_properties: provide id or uuid" });
     const args = ["upsert", "block", ...sel, "--update-properties", propertiesEdn, "--output", "json"];
     if (removeProperties?.length) args.push("--remove-properties", ednStringVector(removeProperties));
-    return mcpText(await runCli(args));
+    return mcpText(await runCliWrite(args));
   },
 );
 
@@ -633,7 +689,7 @@ server.registerTool(
   async ({ id, uuid }) => {
     const sel = entitySelector({ id, uuid });
     if (!sel.length) return mcpText({ ok: false, text: "remove_block: provide id or uuid" });
-    return mcpText(await runCli(["remove", "block", ...sel, "--output", "json"]));
+    return mcpText(await runCliWrite(["remove", "block", ...sel, "--output", "json"]));
   },
 );
 
@@ -645,7 +701,7 @@ server.registerTool(
     inputSchema: { page: z.string().describe("Page name to delete") },
   },
   async ({ page }) =>
-    mcpText(await runCli(["remove", "page", "--page", page, "--output", "json"])),
+    mcpText(await runCliWrite(["remove", "page", "--page", page, "--output", "json"])),
 );
 
 server.registerTool(
@@ -656,7 +712,7 @@ server.registerTool(
     inputSchema: { name: z.string().describe("Tag name to delete") },
   },
   async ({ name }) =>
-    mcpText(await runCli(["remove", "tag", "--name", name, "--output", "json"])),
+    mcpText(await runCliWrite(["remove", "tag", "--name", name, "--output", "json"])),
 );
 
 server.registerTool(
@@ -667,7 +723,7 @@ server.registerTool(
     inputSchema: { name: z.string().describe("Property name to delete") },
   },
   async ({ name }) =>
-    mcpText(await runCli(["remove", "property", "--name", name, "--output", "json"])),
+    mcpText(await runCliWrite(["remove", "property", "--name", name, "--output", "json"])),
 );
 
 const transport = new StdioServerTransport();

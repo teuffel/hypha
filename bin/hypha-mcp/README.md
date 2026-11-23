@@ -93,6 +93,20 @@ does not exceed the MCP request timeout.
 | `HYPHA_ROOT`   | `~/.local/share/hypha-cli-graph`     | Local replica root dir               |
 | `HYPHA_CONFIG` | `~/logseq/cli.edn`                   | logseq CLI sync config path          |
 | `HYPHA_NODE`   | `~/.local/node22/bin/node`           | Node >= 22.5 binary                  |
+| `LOGSEQ_DB_WORKER_NODE_SCRIPT` | `<repo>/dist/db-worker-node.js` | db-worker-node script the CLI starts |
+
+**Worker revision:** the CLI only keeps a db-worker-node whose build revision
+matches its own. On a mismatch it stops and respawns the worker on every call,
+and the respawned worker runs without RTC sync, so writes stay local. Any
+shadow-cljs dev build (`pnpm cljs:watch`, `db-worker-node:compile`) overwrites
+`static/db-worker-node.js`; that is why the server defaults to the release
+bundle in `dist/`, which `pnpm db-worker-node:bundle` builds together with the
+CLI (see Requirements). After rebuilding the CLI, rebuild the bundle too.
+
+**Sync check after writes:** after every write the server checks `sync status`
+and runs `sync start` if the connection is not open, which also pushes the
+pending local change. If sync cannot be restarted, the tool returns an error
+saying the change is only in the local replica.
 
 `HYPHA_URL` and `HYPHA_GRAPH` must be set; the scripts exit if they are missing.
 
@@ -107,6 +121,10 @@ Delete (RTC-synced): `remove_block`, `remove_page`, `remove_tag`,
 `remove_property`.
 
 Notes:
+- **`get_page` and journals:** `get_page` accepts the page name or the title
+  shown by `list_pages`. Journal pages have an internal date name (e.g.
+  `nov 23rd, 2026`) that differs from their title (e.g. `Monday, 23.11.2026`);
+  if the name lookup fails, the page is resolved by its exact title.
 - **Literal "/" + namespaces (Patch #15):** in Hypha builds "/" is a literal
   character in page titles (e.g. `2024/Q3`), so titles are never split
   into a hierarchy. Build a hierarchy explicitly with `set_page_parent` (or the
