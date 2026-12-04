@@ -175,9 +175,16 @@ jobs:
           curl -fs http://127.0.0.1:13000/health | grep -q '"status":"ok"'
 
           # Login
-          curl -fs -X POST http://127.0.0.1:13000/auth/login \
+          TOKEN=$(curl -fs -X POST http://127.0.0.1:13000/auth/login \
             -H 'content-type: application/json' \
-            -d '{"code":"dev"}' | grep -q 'id-token'
+            -d '{"code":"dev"}' | jq -er '."id-token"')
+
+          # REST API: /api/* and /openapi.json are answered by the node
+          # adapter, and it accepts the Hypha token for token management.
+          # Without the proxy routes both fall through to the statics.
+          curl -fs http://127.0.0.1:13000/openapi.json | grep -q '"openapi"'
+          curl -fs -H "Authorization: Bearer $TOKEN" \
+            http://127.0.0.1:13000/api/v1/personal-access-tokens | grep -q '"tokens"'
 
           # Plugin-origin isolation: third-party plugin documents are served
           # by the separate listener only, never by the app origin, and the

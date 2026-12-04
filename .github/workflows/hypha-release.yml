@@ -84,7 +84,7 @@ jobs:
 
       - name: Smoke the built image before publishing
         # Same shape as hypha-build.yml's container smoke: boot, /health,
-        # access-code login. Runs against the locally loaded image so a broken
+        # access-code login, REST API. Runs against the locally loaded image so a broken
         # build can never reach an immutable published tag.
         env:
           # bcrypt hash of the dev code "dev" — CI-only, never a real secret.
@@ -111,9 +111,16 @@ jobs:
           done
 
           curl -fs http://127.0.0.1:13000/health | grep -q '"status":"ok"'
-          curl -fs -X POST http://127.0.0.1:13000/auth/login \
+          TOKEN=$(curl -fs -X POST http://127.0.0.1:13000/auth/login \
             -H 'content-type: application/json' \
-            -d '{"code":"dev"}' | grep -q 'id-token'
+            -d '{"code":"dev"}' | jq -er '."id-token"')
+
+          # REST API: /api/* and /openapi.json are answered by the node
+          # adapter, and it accepts the Hypha token for token management.
+          # Without the proxy routes both fall through to the statics.
+          curl -fs http://127.0.0.1:13000/openapi.json | grep -q '"openapi"'
+          curl -fs -H "Authorization: Bearer $TOKEN" \
+            http://127.0.0.1:13000/api/v1/personal-access-tokens | grep -q '"tokens"'
 
           # Plugin-origin isolation: third-party plugin documents are served
           # by the separate listener only, never by the app origin, and the
@@ -142,6 +149,19 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Read the DB schema version
+        # Named in the release notes below. It changes with upstream syncs,
+        # so it is read from the source instead of being kept here by hand.
+        id: schema
+        run: |
+          version=$(sed -n 's/^(def version (parse-schema-version "\([0-9.]*\)"))$/\1/p' \
+            deps/db/src/logseq/db/frontend/schema.cljs)
+          if [ -z "$version" ]; then
+            echo "schema version not found in deps/db/src/logseq/db/frontend/schema.cljs" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -160,7 +180,7 @@ jobs:
 
             Image: `${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}` (linux/amd64)
 
-            > **Logseq DB schema version in this release: `65.39`.**
+            > **Logseq DB schema version in this release: `${{ steps.schema.outputs.version }}`.**
             > If this number's MAJOR component differs from a previous release,
             > graphs will auto-migrate forward on first open and all devices must
             > run this version or newer to keep syncing. Back up `./data` before
