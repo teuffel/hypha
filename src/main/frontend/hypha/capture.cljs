@@ -135,13 +135,18 @@
 (defn clear-local-storage-keeping-captures!
   "`localStorage.clear()` for logout, but keep captures that are not in
   the graph yet: they are the only copy. Also keep the ids of clips that
-  are inserted but not yet acked, or they would be inserted again."
+  are inserted but not yet acked, or they would be inserted again.
+
+  The sync server URL stays as well. It is set once at boot and is not user
+  data; without it the sync client falls back to the default server
+  (api.logseq.io) until the next page load, and a login in the same page
+  load (or another tab that is still signed in) sends its token there."
   []
   (let [kept (into {}
                    (keep (fn [k]
                            (when-let [v (.getItem js/localStorage k)]
                              [k v])))
-                   [parked-key inserted-clip-ids-key])]
+                   [parked-key inserted-clip-ids-key "sync-server-url"])]
     (.clear js/localStorage)
     (doseq [[k v] kept]
       (.setItem js/localStorage k v))))
