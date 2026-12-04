@@ -285,6 +285,7 @@
         previous (.-localStorage js/globalThis)
         data (atom {"hypha/capture-parked" "[{\"title\":\"t\"}]"
                     "hypha/capture-inserted-clip-ids" "[\"c1\"]"
+                    "sync-server-url" "https://hypha.example"
                     "git/current-repo" "logseq_db_x"})]
     (js/Object.defineProperty js/globalThis "localStorage"
                               #js {:value #js {:getItem (fn [k] (get @data k))
@@ -295,9 +296,12 @@
     (try
       (capture/clear-local-storage-keeping-captures!)
       (is (= {"hypha/capture-parked" "[{\"title\":\"t\"}]"
-              "hypha/capture-inserted-clip-ids" "[\"c1\"]"}
+              "hypha/capture-inserted-clip-ids" "[\"c1\"]"
+              "sync-server-url" "https://hypha.example"}
              @data)
-          "logout clears everything except captures that are not in the graph yet")
+          "logout clears everything except captures that are not in the graph
+           yet and the sync server URL: without it, a login in the same page
+           load talks to the default server (api.logseq.io)")
       (finally
         (if had?
           (js/Object.defineProperty js/globalThis "localStorage"

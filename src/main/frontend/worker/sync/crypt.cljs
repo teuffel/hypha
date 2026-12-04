@@ -18,7 +18,6 @@
 (defonce ^:private *user-rsa-key-pair-inflight (atom {}))
 (defonce ^:private *ensure-user-rsa-key-pair-inflight (atom {}))
 (defonce ^:private node-default-auth-file "~/logseq/auth.json")
-(defonce ^:private e2ee-password-secret-key "logseq-encrypted-password")
 (def ^:private invalid-transit ::invalid-transit)
 
 (defn- runtime
@@ -39,6 +38,12 @@
 (defn- owner-source
   [platform']
   (get-in platform' [:env :owner-source]))
+
+(defn- e2ee-password-secret-key
+  [platform']
+  (if (= :electron (owner-source platform'))
+    "logseq-electron-encrypted-password"
+    "logseq-encrypted-password"))
 
 (defn- capacitor-runtime?
   [platform']
@@ -98,7 +103,7 @@
                         array-seq
                         (map #(.padStart (.toString % 16) 2 "0"))
                         (apply str))]
-        (p/let [_ (platform/delete-secret-text! platform' e2ee-password-secret-key)
+        (p/let [_ (platform/delete-secret-text! platform' (e2ee-password-secret-key platform'))
                 _ (platform/save-secret-text! platform' device-secret-key secret)]
           secret)))))
 
@@ -159,7 +164,9 @@
 (defn- <save-e2ee-password
   [password]
   (p/let [platform' (platform/current)
-          refresh-token (if (browser-runtime? platform')
+          secret-key (e2ee-password-secret-key platform')
+          refresh-token (if (or (browser-runtime? platform')
+                                (= :electron (owner-source platform')))
                           (:auth/refresh-token @worker-state/*state)
                           (<read-refresh-token-from-auth-file platform'))
           secret (<password-persistence-secret refresh-token)
@@ -168,7 +175,7 @@
           text (ldb/write-transit-str result)
           native-saved? (if (capacitor-runtime? platform')
                           (-> (ui-request/<request :native-save-e2ee-password
-                                                   {:key e2ee-password-secret-key
+                                                   {:key secret-key
                                                     :encrypted-text text})
                               (p/then (fn [resp]
                                         (true? (:supported? resp))))
@@ -178,11 +185,11 @@
                           false)]
     (if native-saved?
       nil
-      (platform/save-secret-text! platform' e2ee-password-secret-key text))))
+      (platform/save-secret-text! platform' secret-key text))))
 
 (defn- <read-platform-e2ee-password-text
-  [platform']
-  (-> (platform/read-secret-text platform' e2ee-password-secret-key)
+  [platform' secret-key]
+  (-> (platform/read-secret-text platform' secret-key)
       (p/catch (fn [e]
                  (log/warn :db-sync/read-e2ee-password-secret-failed {:error e})
                  nil))))
@@ -191,16 +198,17 @@
   [secret]
   (ensure-password-persistence-secret! secret)
   (p/let [platform' (platform/current)
+          secret-key (e2ee-password-secret-key platform')
           native-result (if (capacitor-runtime? platform')
                           (-> (ui-request/<request :native-get-e2ee-password
-                                                   {:key e2ee-password-secret-key})
+                                                   {:key secret-key})
                               (p/catch (fn [e]
                                          (log/warn :db-sync/read-e2ee-password-native-failed {:error e})
                                          {:supported? false})))
                           {:supported? false})
           text (if (:supported? native-result)
                  (:encrypted-text native-result)
-                 (<read-platform-e2ee-password-text platform'))]
+                 (<read-platform-e2ee-password-text platform' secret-key))]
     text))
 
 (defn- <decrypt-e2ee-password-text
@@ -227,9 +235,10 @@
 (defn- <clear-e2ee-password!
   []
   (p/let [platform' (platform/current)
+          secret-key (e2ee-password-secret-key platform')
           native-deleted? (if (capacitor-runtime? platform')
                             (-> (ui-request/<request :native-delete-e2ee-password
-                                                     {:key e2ee-password-secret-key})
+                                                     {:key secret-key})
                                 (p/then (fn [resp]
                                           (true? (:supported? resp))))
                                 (p/catch (fn [e]
@@ -237,7 +246,7 @@
                                            false)))
                             false)
           _ (when-not native-deleted?
-              (-> (platform/delete-secret-text! platform' e2ee-password-secret-key)
+              (-> (platform/delete-secret-text! platform' secret-key)
                   (p/catch (fn [e]
                              (log/warn :db-sync/delete-e2ee-password-secret-failed {:error e})
                              nil))))]

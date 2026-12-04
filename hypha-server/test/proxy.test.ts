@@ -17,6 +17,9 @@
  */
 
 import test from "node:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import http, { type AddressInfo } from "node:http";
 import bcrypt from "bcryptjs";
@@ -46,7 +49,9 @@ async function makeRuntime(): Promise<HyphaRuntime> {
     signingKid: "hypha-test-key",
     staticDirs: [],
     dbSyncInternalPort: 0,
-    dataDir: "/tmp/hypha-test-data",
+    // Own directory per test process: the session store persists into it,
+    // and test files run in parallel.
+    dataDir: mkdtempSync(join(tmpdir(), "hypha-test-")),
     signingPrivateKey: privateKey,
     signingPublicJwk: publicJwk,
   };
@@ -404,5 +409,73 @@ test("proxy is skipped when buildApp() is called without syncUpstreamUrl", async
     }
   } finally {
     await app.close();
+  }
+});
+
+test("/api/v1/personal-access-tokens — list, create and revoke reach upstream", async () => {
+  // The settings page manages personal access tokens here. Without the
+  // /api prefix the requests fall through to the statics handler and the
+  // page only shows "request failed".
+  const upstream = await startFakeUpstream();
+  const { app, baseUrl } = await startHyphaWith(upstream.url);
+  try {
+    const headers = { "content-type": "application/json", Authorization: "Bearer test-jwt" };
+    const payload = JSON.stringify({ "graph-id": "graph-abc", permission: "read" });
+
+    const list = await fetch(`${baseUrl}/api/v1/personal-access-tokens`, { headers });
+    const create = await fetch(`${baseUrl}/api/v1/personal-access-tokens`, {
+      method: "POST",
+      headers,
+      body: payload,
+    });
+    const revoke = await fetch(`${baseUrl}/api/v1/personal-access-tokens/token-1`, {
+      method: "DELETE",
+      headers,
+    });
+
+    assert.deepEqual([list.status, create.status, revoke.status], [200, 200, 200]);
+    assert.deepEqual(
+      upstream.calls.map((call) => [call.method, call.url]),
+      [
+        ["GET", "/api/v1/personal-access-tokens"],
+        ["POST", "/api/v1/personal-access-tokens"],
+        ["DELETE", "/api/v1/personal-access-tokens/token-1"],
+      ],
+    );
+    assert.equal(upstream.calls[0]!.headers["authorization"], "Bearer test-jwt");
+    assert.equal(upstream.calls[1]!.body, payload);
+  } finally {
+    await app.close();
+    await upstream.close();
+  }
+});
+
+test("/api/v1/graphs/* — the token-authenticated graph API is forwarded with its query", async () => {
+  const upstream = await startFakeUpstream();
+  const { app, baseUrl } = await startHyphaWith(upstream.url);
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/graphs/graph-abc/search?q=hello`, {
+      headers: { Authorization: "Bearer logseq_pat_0123" },
+    });
+    assert.equal(res.status, 200);
+    const call = upstream.calls[0]!;
+    assert.equal(call.url, "/api/v1/graphs/graph-abc/search?q=hello");
+    assert.equal(call.headers["authorization"], "Bearer logseq_pat_0123");
+  } finally {
+    await app.close();
+    await upstream.close();
+  }
+});
+
+test("/openapi.json — the API description is forwarded", async () => {
+  const upstream = await startFakeUpstream();
+  const { app, baseUrl } = await startHyphaWith(upstream.url);
+  try {
+    const res = await fetch(`${baseUrl}/openapi.json`);
+    assert.equal(res.status, 200);
+    assert.equal(upstream.calls[0]!.url, "/openapi.json");
+  } finally {
+    await app.close();
+    await upstream.close();
   }
 });

@@ -292,6 +292,14 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   with a proxy chain (`host-a, host-b`) only the first, client-facing
   entry is used.
 - **Line count**: ~+35 (helpers, docstrings, flag pass-through)
+- **Upstream sync 2026-12**: upstream fixed the same failure on the
+  client. `snapshot-stream-request-url` in
+  `src/main/frontend/worker/sync/download.cljs` now requests the stream
+  from the base the client already reached whenever the returned URL has
+  the stream path, and the node platform reads `X-Forwarded-Proto`.
+  Clients built from this sync on no longer depend on this patch. It
+  stays for now so a tab that still runs an older bundle after a server
+  upgrade keeps downloading. Drop candidate at the next sync.
 - **Rationale**: When db-sync runs behind hypha-server's reverse proxy,
   the request URL the adapter sees has the internal loopback host
   (`http://127.0.0.1:8787`). Using `request.url.origin` for embedded URLs
@@ -791,6 +799,13 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   attempt fails and the interactive path asks for the e2ee password once
   and saves it under the device secret. No compatibility read of the old
   format.
+- **Upstream sync 2026-12**: upstream turned `e2ee-password-secret-key`
+  from a constant into a function of the platform (Electron stores under
+  its own key). `<device-secret` deletes the pre-device-secret password
+  under `(e2ee-password-secret-key platform')`. The merge was clean and
+  left the old value form in place, which deleted nothing; only
+  `read-e2ee-password-drops-a-password-stored-before-the-device-secret-test`
+  caught it.
 - **Rationale**: Stock Logseq persists the e2ee password encrypted with
   the OAuth **refresh-token** as the symmetric key (so the password
   survives reboots without re-entry). Hypha's auth model has **no
@@ -1300,18 +1315,16 @@ during weekly upstream-sync, the detection grep is the first thing run; the
     `:graph.rebind/banner-*` keys, 3 per locale)
 - **Patch form**:
   ```clojure
-  ;; handler.cljs ~line 201
-  ;; ORIGINAL
-  _ (if (empty? repos)
-      (repo-handler/new-db! config/demo-repo)
-      (restore-and-setup! repo))
+  ;; handler.cljs: <restore-or-demo! and <open-startup-repo!
+  ;; ORIGINAL (three call sites)
+  (repo-handler/new-db! config/demo-repo)
 
-  ;; HYPHA
-  _ (cond
-      (and (empty? repos) (not hypha-config/hypha-mode?))
-      (repo-handler/new-db! config/demo-repo)
-      (seq repos)
-      (restore-and-setup! repo))
+  ;; HYPHA (the three call sites call the helper)
+  (defn- <new-demo-repo!
+    []
+    (if hypha-config/hypha-mode?
+      (p/resolved nil)
+      (repo-handler/new-db! config/demo-repo)))
 
   ;; components/repo.cljs: new helper + banner injection
   (defn- local-graphs-with-remote-name-match
@@ -1329,9 +1342,16 @@ during weekly upstream-sync, the detection grep is the first thing run; the
      ;; [:rtc/graph-already-exists-resolve ...] — Patch #13's event.
     ])
   ```
-- **Line count**: +~70 net code lines (cond replacement in handler,
-  helper fn + banner in repos-cp) plus +9 i18n strings (3 keys × 3
-  locales).
+- **Line count**: +~70 net code lines (helper + three call sites in
+  handler, helper fn + banner in repos-cp) plus +9 i18n strings (3 keys
+  × 3 locales).
+- **Upstream sync 2026-12**: upstream replaced the `(empty? repos)`
+  branch in `start!` with `<open-startup-repo!`, which falls back from a
+  missing startup graph to the next registered graph and then to the
+  demo graph (`<restore-or-demo!`). Every one of those fallbacks would
+  create the demo graph, so the gate moved into one helper they all
+  call. In Hypha mode a missing startup graph with no other graph now
+  ends at the empty graph picker, same as a fresh session.
 - **Rationale**: Two related onboarding issues that bit the
   Phase-1.6.2 user-story trace:
 
@@ -1381,8 +1401,9 @@ during weekly upstream-sync, the detection grep is the first thing run; the
     into the shared header dilutes the section semantics.
 
 - **Break signal — structural**:
-  - `handler.cljs` `(empty? repos)` branch is refactored such that
-    the demo-graph creation no longer sits at the top of the `if`.
+  - `handler.cljs` gains another `(repo-handler/new-db! config/demo-repo)`
+    call outside `<new-demo-repo!`, or `<open-startup-repo!` /
+    `<restore-or-demo!` are restructured.
   - `components/repo.cljs/repos-cp` is restructured such that the
     `local-graphs` / `own-graphs` destructure changes shape.
   - `:GraphName` field on `:rtc/graphs` records is renamed.
@@ -1401,11 +1422,11 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - Structural, automatic:
     `rg -c 'HYPHA-PATCH-014' src/main/frontend/handler.cljs` ⇒ `1`
     (plus matches in `components/repo.cljs` and the three dict files).
-  - Semantic, manual at triage: the empty-repos branch in
-    `handler.cljs` must be a `cond` that gates the demo-graph creation
-    on `(not hypha-config/hypha-mode?)`; the banner in `repos-cp`
-    must call `local-graphs-with-remote-name-match` and render only
-    in Hypha mode.
+  - Semantic, manual at triage:
+    `rg -c 'new-db! config/demo-repo' src/main/frontend/handler.cljs`
+    must stay `1` (the helper itself); the banner in `repos-cp` must
+    call `local-graphs-with-remote-name-match` and render only in Hypha
+    mode.
   - Regression guard: tests
     `local-graphs-with-remote-name-match-*` in
     `frontend.components.repo-test` (3 cases).
@@ -1446,6 +1467,11 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   ```
   Build (`bin/hypha-build`) adds to the existing `--config-merge`:
   `logseq.common.util.namespace/HYPHA-LITERAL-SLASH true`.
+  Since 2026-12 the db-sync node adapter is built with the define too. It
+  runs the same outliner code when a REST API client writes to a graph
+  (`/api/v1/graphs/<id>/pages`); without the define it answered a page
+  title like `Projekt/Alpha` with a 500 ("Page name can't include "/"")
+  that the app itself accepts.
 - **Line count**: +~10 in namespace.cljs (define + defonce + 1 gate clause +
   comment), +~4 in validate.cljs (gate clause + comment), +1 token per build line.
 - **Rationale**: In the DB version a page `A/B` is stored as two entities (child
@@ -1492,7 +1518,8 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - Structural, automatic:
     `rg -c 'HYPHA-LITERAL-SLASH' deps/common/src/logseq/common/util/namespace.cljs` ⇒ `3`
     `rg -cF 'literal-slash?' deps/outliner/src/logseq/outliner/validate.cljs` ⇒ `2`
-    `rg -c 'HYPHA-LITERAL-SLASH' bin/hypha-build` ⇒ `2`
+    `rg -c 'HYPHA-LITERAL-SLASH' bin/hypha-build` ⇒ `4` (release, compile,
+    node adapter, header comment)
   - Semantic, manual at triage: `namespace-page?`'s body must start with
     `(not literal-slash?)`, and the validate slash-check must be gated by
     `(not ns-util/literal-slash?)`.
@@ -1744,18 +1771,28 @@ during weekly upstream-sync, the detection grep is the first thing run; the
         nil)
       (p/resolved nil)))
 
-  ;; HYPHA — web branch binds too, instead of no-op, and reports whether
-  ;; the bind created the db:
-  (p/let [dbs (state/<invoke-db-worker :thread-api/list-db)
-          existed? (some #(= repo (:name %)) dbs)
+  ;; HYPHA — web branch binds too, instead of no-op, and reports a db it
+  ;; created through upstream's ownership callback:
+  (p/let [existed? (state/<invoke-db-worker :thread-api/db-exists repo)
           _ (state/<invoke-db-worker :thread-api/create-or-open-db
                                      repo {:sync-download-graph? true})]
-    (not existed?))
+    (when-not existed?
+      (on-created {:web-download-bind? true}))
+    nil)
   ```
   `<rtc-download-graph!` unlinks the db again
   (`:thread-api/unsafe-unlink-db`) when the bind created it and the
   download then fails or is cancelled. Otherwise an empty graph with the
   remote's name stays behind (added 2026-11).
+- **Upstream sync 2026-12**: upstream added its own cleanup for a failed
+  desktop download. `<ensure-download-runtime-bound!` takes an
+  `on-created` callback, the caller keeps the reported ownership in a
+  volatile and deletes the graph in its `p/catch`
+  (`db-persist/delete-graph!`, then `[:graph/switch current]`). The web
+  bind reports `{:web-download-bind? true}` through the same callback.
+  The cleanup branches on that key and only unlinks: the desktop delete
+  path needs a generation or a graph uuid, and there is no graph to
+  switch back to because the web runtime never left the current one.
 - **Line count**: +5 logic lines (replacing `(p/resolved nil)`) plus a
   13-line explanatory comment, and +9 lines for the cleanup in
   `<rtc-download-graph!`.
@@ -1821,7 +1858,7 @@ during weekly upstream-sync, the detection grep is the first thing run; the
 - **Detection**:
   - Structural, automatic:
     `rg -c 'HYPHA-PATCH-022' src/main/frontend/handler/db_based/sync.cljs`
-    ⇒ `1`
+    ⇒ `2` (the bind and the cleanup branch)
   - Semantic, manual at triage: the non-electron branch of
     `<ensure-download-runtime-bound!` must invoke
     `:thread-api/create-or-open-db` with `{:sync-download-graph? true}`.
@@ -1855,7 +1892,9 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   ;; server: apply-tx!
   applied-entry? (if (and tx-id (storage/tx-id-journaled? sql tx-id))
                    false
-                   (try (boolean (apply-tx-entry! …)) …))
+                   (try (boolean (apply-entry tx-entry)) …))
+  ;; apply-entry is upstream's wrapper around apply-tx-entry! (2026-12:
+  ;; it also collects discussion push events).
 
   ;; client: apply-remote-txs!, before local txs are reverted and rebased
   (let [_ (ack-pending-txs-in-remote-txs! repo remote-txs)
@@ -1921,6 +1960,34 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - Regression guards: `pull-response-is-paged-test`,
     `pull-ok-page-behind-the-head-pulls-the-next-page-test`.
 - **On break**: re-anchor; drop when upstream pages the pull.
+
+---
+
+## Fixes in upstream files without a patch number
+
+Small fixes that live in upstream functions and have no entry above. They
+are listed here because they conflicted in the upstream sync of 2026-12.
+
+- **Real upload progress**,
+  `src/main/frontend/worker/sync/assets.cljs` (`<put-asset!`,
+  `upload-remote-asset!`). `fetch` reports no upload progress, so the
+  browser worker PUTs through XMLHttpRequest and broadcasts once per
+  whole percent. Upstream now negotiates the upload first
+  (`<upload-asset-payload!`: `prepare`, then `proxy`, `present` or
+  `direct`). Only its inner `put!` calls `<put-asset!`; the plan requests
+  stay on `fetch`. `<put-asset!` resolves to an object with `ok` and
+  `status` so upstream's `checked-upload!` works on both. The node
+  adapter has no R2 bucket and always answers `proxy`.
+  On conflict: keep upstream's negotiation, route `put!` through
+  `<put-asset!`, pass `on-progress` down. Guards:
+  `upload-remote-asset-reports-xhr-progress-test` and its two siblings in
+  `frontend.worker.sync.assets-test`.
+- **No nil values in pipeline extra tx data**,
+  `src/main/frontend/worker/pipeline.cljs` (`transact-pipeline`).
+  `common-util/fast-remove-nils` wraps everything that goes into
+  `d/with`, including upstream's journal title format tx data
+  (2026-12). On conflict: keep the wrapper around the whole `concat`.
+  Guard: `frontend.worker.pipeline-test`.
 
 ---
 

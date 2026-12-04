@@ -141,11 +141,15 @@
 
   Phase-1.6: fires <fetch-remote-graphs-after-login! as a side-effect so
   Browser B's freshly-authenticated session sees its remote graphs in the
-  picker without further clicks."
+  picker without further clicks.
+
+  Also (re)starts the token refresh: logout stops it, and a login in the
+  same page load would otherwise run on a token nobody renews."
   [id-token]
   (let [user (user-handler/parse-jwt id-token)]
     (state/set-auth-id-token id-token (:sub user))
     (state/set-state! :auth/current-login-user user))
+  (hypha-auth/start-refresh-loop!)
   (<fetch-remote-graphs-after-login!))
 
 (defn- <fetch-session

@@ -28,8 +28,16 @@
  *               node-adapter (deps/db-sync/.../node/dispatch.cljs:38)
  *               actually uses. See docs/hypha/phase-1.6-cross-device.md V8.
  *
+ *   /api/*    — HTTP only. The versioned REST API of the node-adapter
+ *               (/api/v1/...): personal access token management for the
+ *               settings page, and the graph API those tokens unlock
+ *               (pages, blocks, search, capture). /openapi.json describes
+ *               it.
+ *
  * Hypha-server does NOT verify JWTs itself for these routes. Auth lives in
  * node-adapter, so a single source of truth governs access control.
+ * One exception: WebSocket upgrades pass upgrade-guard.ts first, which turns
+ * away requests the adapter would leave hanging.
  */
 
 import fastifyHttpProxy from "@fastify/http-proxy";
@@ -119,6 +127,20 @@ export const proxyRoute: FastifyPluginAsync<ProxyDeps> = async (app, deps) => {
     upstream: deps.upstreamUrl,
     prefix: "/assets",
     rewritePrefix: "/assets",
+    replyOptions: sharedReplyOptions,
+  });
+
+  await app.register(fastifyHttpProxy, {
+    upstream: deps.upstreamUrl,
+    prefix: "/api",
+    rewritePrefix: "/api",
+    replyOptions: sharedReplyOptions,
+  });
+
+  await app.register(fastifyHttpProxy, {
+    upstream: deps.upstreamUrl,
+    prefix: "/openapi.json",
+    rewritePrefix: "/openapi.json",
     replyOptions: sharedReplyOptions,
   });
 };

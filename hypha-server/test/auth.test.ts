@@ -6,6 +6,9 @@
  */
 
 import test from "node:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import bcrypt from "bcryptjs";
 import { jwtVerify, createLocalJWKSet, type JWK } from "jose";
@@ -40,7 +43,9 @@ async function makeRuntime(): Promise<HyphaRuntime> {
     signingKid: "hypha-test-key",
     staticDirs: [],
     dbSyncInternalPort: 0,
-    dataDir: "/tmp/hypha-test-data",
+    // Own directory per test process: the session store persists into it,
+    // and test files run in parallel.
+    dataDir: mkdtempSync(join(tmpdir(), "hypha-test-")),
     signingPrivateKey: privateKey,
     signingPublicJwk: publicJwk,
   };
@@ -101,6 +106,8 @@ test("POST /auth/login — correct code returns 200 + cookie + JWT", async () =>
     assert.equal(payload["preferred_username"], "hypha-user");
     assert.equal(payload.email, "user@hypha.test");
     assert.equal(payload.name, "hypha-user");
+    // Personal access token management accepts ID tokens only.
+    assert.equal(payload.token_use, "id");
   } finally {
     await app.close();
   }

@@ -9,6 +9,10 @@
  *   - exp: in the future
  *   - signature: against JWKS_URL (we serve /auth/jwks)
  *
+ * Personal access token management (/api/v1/personal-access-tokens) accepts
+ * only an ID token: on top of the checks above it requires
+ * token_use = "id" and an aud claim (client_id alone is not enough).
+ *
  * Claim shape — V1-(c) defensive double-claim:
  *   "cognito:username" and "preferred_username" carry the same value, so
  *   downstream consumers reading either key keep working if upstream renames.
@@ -26,6 +30,7 @@ export async function signHyphaJwt(config: HyphaRuntime): Promise<string> {
     "preferred_username": config.username,
     email: config.email,
     name: config.username,
+    token_use: "id",
   })
     .setProtectedHeader({ alg: "RS256", kid: config.signingKid })
     // sub is a UUID-formatted string. Logseq's worker pipeline takes it

@@ -19,7 +19,7 @@
 #   - clojure -M:cljs release app db-worker db-worker-node  (HYPHA-MODE define)
 #   - A8 smoke
 #   - webpack-app-build (vendor JS bundling into static/js/)
-#   - deps/db-sync build:node-adapter
+#   - deps/db-sync build:node-adapter  (HYPHA-LITERAL-SLASH define)
 #   - hypha-server tsc
 #
 # After release-mode, static/ holds a fully self-contained browser bundle
@@ -144,7 +144,11 @@ if [[ ! -d deps/db-sync/node_modules ]]; then
 else
   pnpm --dir deps/db-sync install --frozen-lockfile --ignore-workspace
 fi
-pnpm --dir deps/db-sync run build:node-adapter
+# The adapter runs the same outliner code as the app when a REST API client
+# writes to a graph, so it needs the same title rule: without the define it
+# refuses every page title with a "/" that the app accepts.
+pnpm --dir deps/db-sync run build:node-adapter \
+  --config-merge '{:closure-defines {logseq.common.util.namespace/HYPHA-LITERAL-SLASH true}}'
 if [[ ! -f deps/db-sync/worker/dist/node-adapter.js ]]; then
   echo "FAIL: deps/db-sync/worker/dist/node-adapter.js not produced" >&2
   exit 1

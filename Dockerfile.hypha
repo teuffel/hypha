@@ -77,6 +77,13 @@ WORKDIR /build
 # build outputs + git history out.
 COPY . .
 
+# What the app reports as its revision (help panel, settings, bug report).
+# The build context has no .git, so without this the bundle says "dev" and
+# a running instance cannot tell which release it is. The release workflow
+# passes the tag; a local build may pass anything (e.g. `git describe`).
+ARG HYPHA_REVISION=dev
+ENV LOGSEQ_REVISION=${HYPHA_REVISION}
+
 # Run the full release pipeline. This produces:
 #   /build/static/                              browser-loadable bundle
 #   /build/hypha-server/dist/                   compiled TS server
@@ -85,9 +92,12 @@ COPY . .
 #   /build/deps/db-sync/node_modules/           runtime deps incl. better-sqlite3
 RUN bin/hypha-build --release
 
-# Prune dev-only packages from hypha-server before copying to runtime stage.
-# (better-sqlite3 in deps/db-sync has no devDependencies to prune.)
-RUN pnpm --dir hypha-server prune --prod --ignore-workspace
+# Prune dev-only packages before copying to the runtime stage. In
+# deps/db-sync these are the Cloudflare deploy tools (wrangler with workerd
+# and miniflare, redocly, sentry-cli): about 250 MB the node adapter never
+# loads.
+RUN pnpm --dir hypha-server prune --prod --ignore-workspace \
+ && pnpm --dir deps/db-sync prune --prod --ignore-workspace
 
 # ────────────────────────────────────────────────────────────────────────────
 # Stage 2: runtime
@@ -113,6 +123,7 @@ LABEL org.opencontainers.image.source="https://github.com/teuffel/hypha" \
 ENV NODE_ENV=production \
     HYPHA_DATA_DIR=/data \
     PORT=3000 \
+    HYPHA_PLUGIN_PORT=3010 \
     HOST=0.0.0.0
 
 WORKDIR /opt/hypha
@@ -138,7 +149,8 @@ COPY --from=builder /build/hypha-server/docker-entrypoint.sh /usr/local/bin/dock
 # Data directory — bind-mounted in compose so contents survive container life.
 RUN mkdir -p /data && chown -R node:node /data /opt/hypha
 
-EXPOSE 3000
+# 3000: app origin. 3010: plugin-assets origin (third-party plugin iframes).
+EXPOSE 3000 3010
 VOLUME ["/data"]
 
 USER node
