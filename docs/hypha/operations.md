@@ -289,6 +289,19 @@ through a reverse proxy. Check that `HYPHA_JWT_ISSUER` matches the
 URL the browser actually loaded Hypha from (https vs http, hostname),
 and that `HYPHA_COOKIE_SECURE=true` is set when behind TLS.
 
+### Login answers "Too many attempts" (HTTP 429)
+
+After five wrong access codes in a row the server refuses every login
+attempt for a while: 1 second, doubling with each further wrong code up to
+60 seconds. A correct code, or 15 minutes without a wrong one, starts over.
+The response carries `Retry-After`.
+
+The limit applies to everybody, not per address: as long as someone keeps
+sending wrong codes, nobody can log in with the access code. Devices that
+are already signed in keep working (they renew their token with the session
+cookie). If the log shows `POST /auth/login` answered with 401 and 429 over
+a long time, block the sender at the reverse proxy or firewall.
+
 ### "node-adapter did not become ready within 30000ms"
 
 The hypha-server gave up waiting for the db-sync child to print its

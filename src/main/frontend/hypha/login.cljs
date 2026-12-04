@@ -11,6 +11,7 @@
     - 200 → store the returned JWT in memory via
       `frontend.hypha.init/set-hypha-id-token!`, close the modal.
     - 401 → show an inline error, keep the modal open.
+    - 429 → too many wrong codes; show how long to wait.
     - Network/other → show an inline error, keep the modal open.
 
   See `docs/hypha/phase-1-plan.md` section 4.6 step 1."
@@ -55,6 +56,10 @@
 
                   (= 401 (:status resp))
                   (set-error! (t :hypha.login/invalid-code))
+
+                  (= 429 (:status resp))
+                  (set-error! (t :hypha.login/too-many-attempts
+                                 (get-in resp [:body :retry-after])))
 
                   :else
                   (set-error! (t :hypha.login/network-error)))))))]
