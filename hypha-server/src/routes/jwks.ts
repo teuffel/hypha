@@ -1,7 +1,7 @@
 /**
  * GET /auth/jwks
  *
- * Serves the public half of the ephemeral signing key in JWKS format so
+ * Serves the public half of the signing key in JWKS format so
  * downstream JWT verifiers (deps/db-sync) can validate the Hypha-issued JWT
  * via the standard JWKS-URL mechanism.
  *

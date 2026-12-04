@@ -74,8 +74,8 @@ upstream **`db-sync` node-adapter** as a reverse-proxy on port 3030:
 auth (access-code login + JWT minting + JWKS), plugin-marketplace
 caching, plugin-asset CORP-injection, and pass-through of every
 `/sync/`, `/graphs/`, `/assets/`, `/e2ee/` route to the node-adapter on
-loopback 8787. SQLite lives in `/data` (bind-mounted), the JWT signing
-keys are ephemeral (regenerated per container start). All of the
+loopback 8787. SQLite, the login sessions and the JWT signing key live in
+`/data` (bind-mounted). All of the
 above runs in **one** `node` process inside one `docker` image.
 
 ## Relationship to upstream Logseq

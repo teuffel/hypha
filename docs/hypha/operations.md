@@ -130,12 +130,15 @@ docker compose -f docker-compose.hypha.yml down
 docker compose -f docker-compose.hypha.yml restart
 ```
 
-Restarting the container loses outstanding JWTs (the RS256 signing key is
-ephemeral in Phase 1 — see phase-1-plan.md M3 scope). Browser users will
-see a login modal on their next request and re-authenticate with the
-access code. The HttpOnly session cookie is still in the browser, so the
-re-login is one click away (no code re-entry needed if the session cookie
-hasn't expired).
+A restart logs nobody out. The RS256 signing key (`data/signing-key.json`)
+and the login sessions (`data/sessions.json`) live in the data directory,
+so issued JWTs and session cookies stay valid: open tabs reconnect their
+sync on their own, and the CLI keeps its token.
+
+To revoke every issued token (a leaked JWT or personal device lost), stop
+the container, delete `data/signing-key.json` and start it again. A new key
+is created; browsers with a session cookie fetch a new token on the next
+page load, everything else has to log in with the access code.
 
 ## REST API and personal access tokens
 
@@ -172,8 +175,12 @@ data/
 │   ├── tx-log.sqlite    # transaction log
 │   └── assets/          # binary attachments
 ├── index.sqlite         # graph index + access control
-└── sessions.json        # in-Phase-1 still in-memory; persistence M4
+├── sessions.json        # login sessions (hashed session ids)
+└── signing-key.json     # private key that signs the JWTs
 ```
+
+`signing-key.json` is a secret: whoever has it can issue valid tokens. Keep
+backups of `./data` as private as the data itself.
 
 Plain `rsync` / `tar` / `restic` against `./data` is sufficient. Hypha
 holds open file descriptors on the SQLite files, so for a consistent
@@ -223,8 +230,8 @@ docker compose -f docker-compose.hypha.yml up --build -d
 ```
 
 Either path is idempotent; existing data in `./data` is untouched. On boot
-the new container will pick up the existing SQLite files. Outstanding
-JWTs are invalidated by the restart (ephemeral signing key).
+the new container will pick up the existing SQLite files, the signing key
+and the login sessions, so nobody has to log in again.
 
 ### Cutting a release (maintainer)
 
@@ -300,10 +307,8 @@ ready line. Causes:
 
 ## Phase-1 limitations (known)
 
-- Signing keys are ephemeral; every container restart invalidates issued
-  JWTs. M4 introduces volume-backed key storage.
+- An issued JWT cannot be revoked on its own, only all of them at once
+  (delete `data/signing-key.json`, see "Routine operation").
 - Single user only. The access code grants whoever knows it the single
   `hypha-user` identity baked into the JWT.
-- Sessions are in-memory; if you want sessions to survive container
-  restart, lift them to JSON-on-disk (future M4 helper).
 - No realtime collab (Phase 2 territory).

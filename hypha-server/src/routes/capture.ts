@@ -7,8 +7,7 @@
  *
  * Auth is a Hypha JWT in `Authorization: Bearer`. Extensions obtain one by
  * POSTing the access code to /auth/login, exactly like the web app, and
- * re-login on 401 (signing keys are ephemeral, so a container restart
- * invalidates outstanding tokens).
+ * re-login on 401 (token expired, or the signing key was replaced).
  *
  * The session cookie is deliberately not accepted here: it is SameSite=Strict,
  * so a request originating from an extension would not carry it anyway.

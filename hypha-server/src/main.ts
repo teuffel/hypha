@@ -5,7 +5,7 @@
  * statics surface.
  *
  * Startup ordering:
- *   1. Load config (env-var parsing, ephemeral key generation).
+ *   1. Load config (env-var parsing, signing key from the data directory).
  *   2. Build app with auth/statics/proxy routes registered.
  *   3. Spawn node-adapter; wait for it to print the readiness line.
  *   4. Start listening on the hypha-server port.

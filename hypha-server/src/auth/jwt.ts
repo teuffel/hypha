@@ -53,9 +53,8 @@ export async function signHyphaJwt(config: HyphaRuntime): Promise<string> {
  * Used by routes hypha-server serves itself (currently /capture); the
  * proxied db-sync routes verify independently against /auth/jwks.
  *
- * Signing keys are regenerated on every container start, so tokens from a
- * previous run fail here. That is intended: clients treat 401 as "log in
- * again with the access code" rather than a hard error.
+ * The signing key lives in the data directory (config.ts), so a token stays
+ * valid across restarts until it expires or the key file is deleted.
  */
 export async function verifyHyphaJwt(token: string, config: HyphaRuntime): Promise<boolean> {
   try {

@@ -6,8 +6,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { loadConfig } from "../src/config.ts";
+import { signHyphaJwt, verifyHyphaJwt } from "../src/auth/jwt.ts";
 
 const VALID_HASH = "$2b$10$QsHRSpOlRo8R7Be1GspghOlxi5beCNAN2b2en9F7mezJZ253gNui2";
 
@@ -32,7 +36,8 @@ const BASE = {
   HYPHA_ACCESS_CODE_HASH: VALID_HASH,
   HYPHA_JWT_ISSUER: "https://hypha.test",
   HYPHA_JWT_AUDIENCE: "hypha-test",
-  HYPHA_DATA_DIR: "/tmp/hypha-config-test",
+  // loadConfig keeps the signing key here.
+  HYPHA_DATA_DIR: mkdtempSync(join(tmpdir(), "hypha-config-test-")),
   HYPHA_JWT_TTL: undefined,
   HYPHA_SESSION_TTL_SECONDS: undefined,
   HYPHA_COOKIE_SECURE: undefined,
@@ -72,4 +77,43 @@ test("loadConfig — rejects malformed numbers, booleans and durations", async (
   await assert.rejects(withEnv({ ...BASE, HYPHA_COOKIE_SECURE: "True" }, () => loadConfig()), /HYPHA_COOKIE_SECURE/);
   await assert.rejects(withEnv({ ...BASE, PORT: "http" }, () => loadConfig()), /PORT/);
   await assert.rejects(withEnv({ ...BASE, HYPHA_JWT_TTL: "a month" }, () => loadConfig()), /HYPHA_JWT_TTL/);
+});
+
+test("loadConfig — a token outlives a restart on the same data directory", async () => {
+  const env = { ...BASE, HYPHA_DATA_DIR: mkdtempSync(join(tmpdir(), "hypha-config-test-")) };
+  const before = await withEnv(env, () => loadConfig());
+  const token = await signHyphaJwt(before);
+  const after = await withEnv(env, () => loadConfig());
+  assert.equal(await verifyHyphaJwt(token, after), true);
+  assert.deepEqual(after.signingPublicJwk, before.signingPublicJwk);
+});
+
+test("loadConfig — another data directory has another key", async () => {
+  const first = await withEnv(BASE, () => loadConfig());
+  const second = await withEnv({ ...BASE, HYPHA_DATA_DIR: mkdtempSync(join(tmpdir(), "hypha-config-test-")) }, () =>
+    loadConfig(),
+  );
+  assert.equal(await verifyHyphaJwt(await signHyphaJwt(first), second), false);
+});
+
+test("loadConfig — the key file is private and the published key is public only", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hypha-config-test-"));
+  const config = await withEnv({ ...BASE, HYPHA_DATA_DIR: dir }, () => loadConfig());
+  const path = join(dir, "signing-key.json");
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.ok(JSON.parse(readFileSync(path, "utf8")).d, "the file holds the private key");
+  assert.deepEqual(Object.keys(config.signingPublicJwk).sort(), ["alg", "e", "kid", "kty", "n", "use"]);
+});
+
+test("loadConfig — a damaged key file stops the start instead of replacing the key", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hypha-config-test-"));
+  const path = join(dir, "signing-key.json");
+  writeFileSync(path, "{ truncated");
+  await assert.rejects(withEnv({ ...BASE, HYPHA_DATA_DIR: dir }, () => loadConfig()), /signing-key\.json is not valid JSON/);
+  writeFileSync(path, JSON.stringify({ kty: "RSA", n: "x", e: "AQAB" }));
+  await assert.rejects(
+    withEnv({ ...BASE, HYPHA_DATA_DIR: dir }, () => loadConfig()),
+    /signing-key\.json does not hold an RSA private key/,
+  );
+  assert.equal(readFileSync(path, "utf8"), JSON.stringify({ kty: "RSA", n: "x", e: "AQAB" }), "left untouched");
 });

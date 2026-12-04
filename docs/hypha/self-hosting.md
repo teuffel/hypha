@@ -185,9 +185,8 @@ git pull
 docker compose -f docker-compose.hypha.yml up -d --build
 ```
 
-Your data is untouched. Outstanding login sessions are invalidated by
-the restart (Phase-1 uses ephemeral JWT signing keys); re-login takes
-one click of the access-code modal.
+Your data is untouched, and nobody has to log in again: the login
+sessions and the JWT signing key are kept in `./data`.
 
 ## Things that don't work yet
 
@@ -202,9 +201,6 @@ one click of the access-code modal.
   device. Recovery-phrase-based automatic sync is Phase 2.
 - **Mobile apps**. The Hypha frontend is a regular web app; Capacitor
   mobile clients are not built in M0-M10.
-- **Persistent JWT signing keys across container restarts**. Phase 1
-  uses ephemeral keys; a restart invalidates outstanding sessions but
-  the HttpOnly cookie lets re-login happen in one click. Phase 2.
 
 ## Architecture pointers
 

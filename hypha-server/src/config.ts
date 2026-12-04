@@ -1,14 +1,16 @@
 /**
  * Hypha-server runtime configuration.
  *
- * Pure env-var parsing + ephemeral key material generation.
- * Loaded once at process start by buildApp().
+ * Env-var parsing + the JWT signing key, which lives in the data directory.
+ * Loaded once at process start by main.ts.
  *
  * Fail-fast: required env vars throw on load. We do NOT mask missing config
  * with defaults (per AGENTS.md "Error handling and compatibility").
  */
 
-import { generateKeyPair, exportJWK, SignJWT, type JWK, type KeyLike } from "jose";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { generateKeyPair, exportJWK, importJWK, SignJWT, type JWK, type KeyLike } from "jose";
 
 export interface HyphaConfig {
   port: number;
@@ -99,14 +101,56 @@ function envOr(name: string, fallback: string): string {
   return v && v.length > 0 ? v : fallback;
 }
 
+const SIGNING_KEY_FILENAME = "signing-key.json";
+
 /**
- * Parse env into config + generate an ephemeral RS256 keypair.
+ * The RS256 signing key, kept in the data directory.
  *
- * M1 ships ephemeral keys: each server restart invalidates outstanding JWTs.
- * That is acceptable because Phase-1 DoD is page-reload persistence (the
- * session cookie + /auth/session round-trip), not server-restart persistence.
- * Volume-backed key storage moves to M3.
+ * A key generated per start made every restart invalidate all issued JWTs,
+ * and no client noticed: an open tab holds a token that is still valid by
+ * its `exp` claim, so neither the refresh loop nor the sync reconnect asked
+ * for a new one. Sync stayed down until the page was reloaded, and the CLI
+ * had to log in again.
+ *
+ * To revoke every issued token, delete the file and restart.
  */
+async function loadOrCreateSigningKey(dataDir: string): Promise<{ privateKey: KeyLike; publicJwk: JWK }> {
+  const path = join(dataDir, SIGNING_KEY_FILENAME);
+  const howToReset = "Delete it to create a new signing key; that invalidates all issued tokens.";
+
+  let stored: string | undefined;
+  try {
+    stored = readFileSync(path, "utf8");
+  } catch (err) {
+    // First start: no key yet.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+
+  let privateJwk: JWK;
+  if (stored === undefined) {
+    const { privateKey } = await generateKeyPair("RS256", { extractable: true });
+    privateJwk = await exportJWK(privateKey);
+    mkdirSync(dataDir, { recursive: true });
+    // Write-then-rename: a crash mid-write cannot leave a truncated key.
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, JSON.stringify(privateJwk), { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, path);
+  } else {
+    try {
+      privateJwk = JSON.parse(stored) as JWK;
+    } catch {
+      throw new Error(`${path} is not valid JSON. ${howToReset}`);
+    }
+    if (privateJwk.kty !== "RSA" || !privateJwk.n || !privateJwk.e || !privateJwk.d) {
+      throw new Error(`${path} does not hold an RSA private key. ${howToReset}`);
+    }
+  }
+
+  const privateKey = (await importJWK(privateJwk, "RS256")) as KeyLike;
+  return { privateKey, publicJwk: { kty: privateJwk.kty, n: privateJwk.n, e: privateJwk.e } };
+}
+
+/** Parse env into config and load the signing key (created on first start). */
 export async function loadConfig(): Promise<HyphaRuntime> {
   const config: HyphaConfig = {
     port: parseIntEnv("PORT", envOr("PORT", "3000"), 0),
@@ -134,10 +178,7 @@ export async function loadConfig(): Promise<HyphaRuntime> {
     dataDir: requireEnv("HYPHA_DATA_DIR"),
   };
 
-  const { privateKey, publicKey } = await generateKeyPair("RS256", {
-    extractable: true,
-  });
-  const publicJwk = await exportJWK(publicKey);
+  const { privateKey, publicJwk } = await loadOrCreateSigningKey(config.dataDir);
   publicJwk.kid = config.signingKid;
   publicJwk.use = "sig";
   publicJwk.alg = "RS256";
