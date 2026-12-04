@@ -3,6 +3,7 @@
   (:require [clojure.string :as string]
             [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
+            [frontend.db.persist :as db-persist]
             [frontend.handler.notification :as notification]
             [frontend.handler.repo :as repo-handler]
             [frontend.handler.user :as user-handler]
@@ -149,12 +150,14 @@
                    :requested-operation requested-operation))))
 
 (defn- <ensure-download-runtime-bound!
-  "Resolves true when this call created the local db for `repo`."
-  [repo]
+  "`on-created` is called with an ownership map when this call created the
+  local db for `repo`."
+  [repo on-created]
   (if (util/electron?)
-    (p/let [_ (persist-db/<open-and-fetch-schema repo {:sync-download-graph? true})
+    (p/let [_ (persist-db/<open-and-fetch-schema repo {:sync-download-graph? true
+                                                     :on-created on-created})
             _ (<sync-auth-state-to-db-worker!)]
-      false)
+      nil)
     ;; HYPHA-PATCH-022: bind the web runtime to the download target too.
     ;; Routing :thread-api/create-or-open-db through the worker proxy
     ;; creates the shared-service for `repo` and runs the tab master
@@ -173,7 +176,9 @@
     (p/let [existed? (state/<invoke-db-worker :thread-api/db-exists repo)
             _ (state/<invoke-db-worker :thread-api/create-or-open-db
                                        repo {:sync-download-graph? true})]
-      (not existed?))))
+      (when-not existed?
+        (on-created {:web-download-bind? true}))
+      nil)))
 
 (defn- <ensure-user-rsa-keys-on-server!
   [{:keys [server-rsa-keys-exists?]}]
@@ -340,33 +345,45 @@
                    :graph-uuid graph-uuid
                    :message "Preparing graph snapshot download"}])
        (let [graph-e2ee? (normalize-graph-e2ee? graph-e2ee?)
-             base (http-base)]
+             base (http-base)
+             graph (str config/db-version-prefix graph-name)
+             ownership (volatile! nil)]
          (-> (if (and graph-uuid base)
                (p/let [_ (user-handler/<ensure-id&access-token!)
-                       graph (str config/db-version-prefix graph-name)
-                       created-db? (<ensure-download-runtime-bound! graph)]
-                 (-> (p/let [_ (state/<invoke-db-worker :thread-api/db-sync-download-graph-by-id
-                                                        graph graph-uuid graph-e2ee?)
-                             _ (when (util/electron?)
-                                 (state/<invoke-db-worker :thread-api/db-sync-download-missing-assets
-                                                          graph graph-uuid))]
-                       true)
-                     ;; The web bind above created the db only for this
-                     ;; download. Don't leave an empty graph with the
-                     ;; remote's name behind when it fails or is cancelled.
-                     (p/catch (fn [error]
-                                (p/let [_ (when created-db?
-                                            (-> (state/<invoke-db-worker :thread-api/unsafe-unlink-db graph)
-                                                (p/catch (fn [unlink-error]
-                                                           (log/error :db-sync/download-cleanup-failed
-                                                                      {:repo graph :error unlink-error})))))]
-                                  (throw error))))))
+                       _ (<ensure-download-runtime-bound! graph #(vreset! ownership %))
+                       _ (state/<invoke-db-worker :thread-api/db-sync-download-graph-by-id
+                                                 graph graph-uuid graph-e2ee?)
+                       _ (vreset! ownership nil)]
+                 ;; Keep this in a regular do so p/let only awaits the snapshot.
+                 (do
+                   (when (util/electron?)
+                     (-> (p/do! (state/<invoke-db-worker :thread-api/db-sync-download-missing-assets
+                                                        graph graph-uuid))
+                         (p/catch (fn [error]
+                                    (log/warn :db-sync/background-asset-download-failed
+                                              {:repo graph :error error})))))
+                   true))
                (p/rejected (ex-info "db-sync missing graph info"
                                     {:type :db-sync/invalid-graph
                                      :graph-uuid graph-uuid
                                      :base base})))
-             (p/catch (fn [error]
-                        (throw error)))
+             (p/catch
+              (fn [error]
+                (p/let [_ (when-let [created @ownership]
+                            (-> (if (:web-download-bind? created)
+                                  ;; HYPHA-PATCH-022: the web bind created
+                                  ;; the db only for this download. Don't
+                                  ;; leave an empty graph with the remote's
+                                  ;; name behind.
+                                  (state/<invoke-db-worker :thread-api/unsafe-unlink-db graph)
+                                  (p/do!
+                                   (db-persist/delete-graph! graph created)
+                                   (when-let [current (state/get-current-repo)]
+                                     (state/pub-event! [:graph/switch current]))))
+                                (p/catch (fn [cleanup-error]
+                                           (log/error :db-sync/failed-download-cleanup
+                                                      {:repo graph :error cleanup-error})))))]
+                  (throw error))))
              (p/finally
                (fn []
                  (state/set-state! :rtc/downloading-graph-uuid nil)))))))))
