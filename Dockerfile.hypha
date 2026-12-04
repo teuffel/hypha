@@ -147,7 +147,10 @@ COPY --from=builder /build/static                       ./static
 COPY --from=builder /build/hypha-server/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Data directory — bind-mounted in compose so contents survive container life.
-RUN mkdir -p /data && chown -R node:node /data /opt/hypha
+# Only /data belongs to the runtime user. /opt/hypha stays root-owned: the
+# server writes nothing there, and a recursive chown of it copied every file
+# into a second layer (294 MB of a 799 MB image).
+RUN mkdir -p /data && chown node:node /data
 
 # 3000: app origin. 3010: plugin-assets origin (third-party plugin iframes).
 EXPOSE 3000 3010
