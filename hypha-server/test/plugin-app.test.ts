@@ -12,6 +12,7 @@
  */
 
 import test from "node:test";
+import { mkdtempSync } from "node:fs";
 import assert from "node:assert/strict";
 import http, { type AddressInfo } from "node:http";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -77,7 +78,9 @@ async function makeRuntime(): Promise<HyphaRuntime> {
     signingKid: "hypha-test-key",
     staticDirs: [],
     dbSyncInternalPort: 0,
-    dataDir: "/tmp/hypha-test-data",
+    // Own directory per test process: the session store persists into it,
+    // and test files run in parallel.
+    dataDir: mkdtempSync(join(tmpdir(), "hypha-test-")),
     signingPrivateKey: privateKey,
     signingPublicJwk: publicJwk,
   };
