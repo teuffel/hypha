@@ -170,10 +170,9 @@ Everything persistent lives in `./data/`:
 
 ```
 data/
-├── <graph-id>/
-│   ├── db.sqlite        # graph datascript snapshot
-│   ├── tx-log.sqlite    # transaction log
-│   └── assets/          # binary attachments
+├── graphs/<graph-id>/
+│   └── db.sqlite        # graph data, transaction log, sync metadata
+├── assets/<graph-id>/   # binary attachments
 ├── index.sqlite         # graph index + access control
 ├── sessions.json        # login sessions (hashed session ids)
 └── signing-key.json     # private key that signs the JWTs
