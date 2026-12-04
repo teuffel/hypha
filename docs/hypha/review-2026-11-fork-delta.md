@@ -481,10 +481,11 @@ steht unten, was bleibt.
 
 Durchgesehen: die Commits des Tages, das Image `v0.2.2.0`, `hypha-server`
 und die beiden offenen Punkte "Verbinden" und Sync-Checksumme.
-`hypha-server`-Tests (112), `bb lint:dev` und die betroffenen
-CLJS-Tests sind im Dev-Container gruen. Am gebauten Image geprueft: Groesse,
-Start als Benutzer `node` mit root-eigenen App-Dateien, Login, Graphliste,
-REST-API, Token ueber einen Neustart hinweg. Kein Browser-Test.
+`hypha-server`-Tests (112) und `bb dev:lint-and-test` (2860 Tests) sind im
+Dev-Container gruen, die Playwright-Suite von `hypha-server` (19) auf dem
+Host. Am gebauten Image geprueft: Groesse, Start als Benutzer `node` mit
+root-eigenen App-Dateien, Login, Graphliste, REST-API, Token ueber einen
+Neustart hinweg, und der "Verbinden"-Ablauf im Browser (siehe unten).
 
 ## Behoben (lokale Commits, nicht gepusht)
 
@@ -516,11 +517,21 @@ Der Befund aus Runde 2 hat sich bestaetigt, in Teilen staerker:
   ueber das X schliessen und wurde bei verschluesselten Graphen von der
   Passwortabfrage geschlossen.
 
+Im Browser gegen das gebaute Image durchgespielt (Headless-Chromium, zwei
+getrennte Profile als zwei Geraete, echter Adapter): Geraet B legt lokal
+"foo" an, Geraet A legt "foo" mit Sync an, B laedt neu. Vor der Korrektur
+zeigte B nichts an, weder Sync-Anzeige noch Upload- oder Verbinden-Knopf.
+Jetzt: Knopf in der Kopfleiste, kein Sync-WebSocket fuer den ungebundenen
+Graphen, Dialog ohne X, Escape schliesst ihn nicht, nach "Lokale Kopie
+ersetzen" laeuft der Sync gegen die Remote-ID und der Knopf ist weg; auf
+Geraet A startet der Sync wie vorher. Nicht im Browser geprueft ist der
+verschluesselte Fall (Passwortabfrage waehrend der Uebernahme); dafuer gibt
+es nur den Test in `frontend.handler.events.rtc-test`.
+
 Offen bleibt: bricht der Download ab, nachdem die lokale DB geleert wurde,
 schliesst der Dialog mit einer Fehlermeldung und das Fenster zeigt den alten
 Inhalt ueber einer leeren oder unvollstaendigen DB. Der Knopf in der
-Kopfleiste bietet die Uebernahme danach erneut an. Der Knopf selbst ist
-nicht im Browser geprueft.
+Kopfleiste bietet die Uebernahme danach erneut an.
 
 # ToDo: Sync-Checksumme als Warnsignal brauchbar machen
 

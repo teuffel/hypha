@@ -235,9 +235,9 @@ and the login sessions, so nobody has to log in again.
 ### Cutting a release (maintainer)
 
 Releases are produced by `.github/workflows/hypha-release.yml` on any `v*`
-tag. The workflow builds the image, smoke-tests it (`/health` + access-code
-login) and only then pushes `vX.Y.Z` + `vX.Y` + `latest` to GHCR, finally
-opening a GitHub Release.
+tag. The workflow builds the image, smoke-tests it (`/health`, access-code
+login, REST API, plugin origin) and only then pushes `vX.Y.Z` + `vX.Y` +
+`latest` to GHCR, finally opening a GitHub Release.
 
 ```bash
 git tag -a v0.2.2.0 -m "Hypha v0.2.2.0"
