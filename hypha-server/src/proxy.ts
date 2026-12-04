@@ -36,6 +36,8 @@
  *
  * Hypha-server does NOT verify JWTs itself for these routes. Auth lives in
  * node-adapter, so a single source of truth governs access control.
+ * One exception: WebSocket upgrades pass upgrade-guard.ts first, which turns
+ * away requests the adapter would leave hanging.
  */
 
 import fastifyHttpProxy from "@fastify/http-proxy";

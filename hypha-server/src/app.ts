@@ -22,6 +22,7 @@ import { sessionRoute } from "./routes/session.js";
 import { logoutRoute } from "./routes/logout.js";
 import { jwksRoute } from "./routes/jwks.js";
 import { proxyRoute } from "./proxy.js";
+import { installUpgradeGuard } from "./upgrade-guard.js";
 import { captureRoute } from "./routes/capture.js";
 import { manifestRoute } from "./routes/manifest.js";
 import { staticsRoute, type PluginFrontendLocation } from "./statics.js";
@@ -144,6 +145,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
 
   if (opts.syncUpstreamUrl) {
     await app.register(proxyRoute, { upstreamUrl: opts.syncUpstreamUrl });
+    installUpgradeGuard(app, opts.config);
   }
 
   if (opts.pluginUpstream && pluginCache) {
