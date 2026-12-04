@@ -1467,6 +1467,11 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   ```
   Build (`bin/hypha-build`) adds to the existing `--config-merge`:
   `logseq.common.util.namespace/HYPHA-LITERAL-SLASH true`.
+  Since 2026-12 the db-sync node adapter is built with the define too. It
+  runs the same outliner code when a REST API client writes to a graph
+  (`/api/v1/graphs/<id>/pages`); without the define it answered a page
+  title like `Projekt/Alpha` with a 500 ("Page name can't include "/"")
+  that the app itself accepts.
 - **Line count**: +~10 in namespace.cljs (define + defonce + 1 gate clause +
   comment), +~4 in validate.cljs (gate clause + comment), +1 token per build line.
 - **Rationale**: In the DB version a page `A/B` is stored as two entities (child
@@ -1513,7 +1518,8 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - Structural, automatic:
     `rg -c 'HYPHA-LITERAL-SLASH' deps/common/src/logseq/common/util/namespace.cljs` ⇒ `3`
     `rg -cF 'literal-slash?' deps/outliner/src/logseq/outliner/validate.cljs` ⇒ `2`
-    `rg -c 'HYPHA-LITERAL-SLASH' bin/hypha-build` ⇒ `2`
+    `rg -c 'HYPHA-LITERAL-SLASH' bin/hypha-build` ⇒ `4` (release, compile,
+    node adapter, header comment)
   - Semantic, manual at triage: `namespace-page?`'s body must start with
     `(not literal-slash?)`, and the validate slash-check must be gated by
     `(not ns-util/literal-slash?)`.

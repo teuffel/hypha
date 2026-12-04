@@ -105,7 +105,7 @@ check "patch-14a: no demo graph in Hypha mode" "rg -c 'HYPHA-PATCH-014' src/main
 check "patch-14b: name-collision banner" "rg -c 'HYPHA-PATCH-014' src/main/frontend/components/repo.cljs" "3"
 check "patch-15a: literal-slash define" "rg -c 'HYPHA-LITERAL-SLASH' deps/common/src/logseq/common/util/namespace.cljs" "3"
 check "patch-15b: literal-slash in outliner validate" "rg -cF 'literal-slash?' deps/outliner/src/logseq/outliner/validate.cljs" "2"
-check "patch-15c: literal-slash in bin/hypha-build" "rg -c 'HYPHA-LITERAL-SLASH' bin/hypha-build" "2"
+check "patch-15c: literal-slash in bin/hypha-build (app, compile mode, node adapter)" "rg -c 'HYPHA-LITERAL-SLASH' bin/hypha-build" "4"
 check "patch-16a: upsert page --parent in OCaml CLI" "rg -c 'HYPHA-PATCH-016' cli/lib/upsert.ml" "3"
 check "patch-16b: parent fields in the upsert spec" "rg -c 'remove_parent' cli/spec/commands/upsert.mli" "2"
 check "patch-18: :date by journal-day in OCaml CLI" "rg -c 'HYPHA-PATCH-018' cli/lib/upsert.ml" "1"
