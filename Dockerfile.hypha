@@ -92,9 +92,12 @@ ENV LOGSEQ_REVISION=${HYPHA_REVISION}
 #   /build/deps/db-sync/node_modules/           runtime deps incl. better-sqlite3
 RUN bin/hypha-build --release
 
-# Prune dev-only packages from hypha-server before copying to runtime stage.
-# (better-sqlite3 in deps/db-sync has no devDependencies to prune.)
-RUN pnpm --dir hypha-server prune --prod --ignore-workspace
+# Prune dev-only packages before copying to the runtime stage. In
+# deps/db-sync these are the Cloudflare deploy tools (wrangler with workerd
+# and miniflare, redocly, sentry-cli): about 250 MB the node adapter never
+# loads.
+RUN pnpm --dir hypha-server prune --prod --ignore-workspace \
+ && pnpm --dir deps/db-sync prune --prod --ignore-workspace
 
 # ────────────────────────────────────────────────────────────────────────────
 # Stage 2: runtime
