@@ -101,6 +101,8 @@ test("POST /auth/login — correct code returns 200 + cookie + JWT", async () =>
     assert.equal(payload["preferred_username"], "hypha-user");
     assert.equal(payload.email, "user@hypha.test");
     assert.equal(payload.name, "hypha-user");
+    // Personal access token management accepts ID tokens only.
+    assert.equal(payload.token_use, "id");
   } finally {
     await app.close();
   }
