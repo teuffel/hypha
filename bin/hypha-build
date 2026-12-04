@@ -56,11 +56,10 @@ next_step() {
 
 if [[ "$MODE" == "release" ]]; then
   next_step "Installing root-level workspace dependencies (gulp/webpack/tailwind/...)"
-  if [[ ! -d node_modules || ! -d packages/ui/node_modules ]]; then
-    pnpm install
-  else
-    pnpm install --frozen-lockfile
-  fi
+  # Always from the lockfile, also in a fresh checkout (CI, image build):
+  # a lockfile that no longer matches package.json fails here instead of
+  # being re-resolved into an image nobody tested.
+  pnpm install --frozen-lockfile
 
   next_step "gulp:build (copy resources/ -> static/, build CSS)"
   pnpm gulp:build
@@ -139,11 +138,7 @@ next_step "Building db-sync node-adapter (deps/db-sync)"
 # --ignore-workspace: the root pnpm-workspace.yaml would otherwise make pnpm
 # install the root workspace and leave deps/db-sync and hypha-server without
 # node_modules (Dockerfile.hypha copies both).
-if [[ ! -d deps/db-sync/node_modules ]]; then
-  pnpm --dir deps/db-sync install --ignore-workspace
-else
-  pnpm --dir deps/db-sync install --frozen-lockfile --ignore-workspace
-fi
+pnpm --dir deps/db-sync install --frozen-lockfile --ignore-workspace
 # The adapter runs the same outliner code as the app when a REST API client
 # writes to a graph, so it needs the same title rule: without the define it
 # refuses every page title with a "/" that the app accepts.
