@@ -3,6 +3,7 @@
             [clojure.string :as string]
             [frontend.config :as config]
             [frontend.db.persist :as db-persist]
+            [frontend.db.subs :as db-subs]
             [frontend.handler.db-based.sync :as db-sync]
             [frontend.persist-db :as persist-db]
             [frontend.handler.repo :as repo-handler]
@@ -992,6 +993,76 @@
                (p/catch (fn [error]
                           (is false (str error))))
                (p/finally done)))))
+
+;; HYPHA-PATCH-013: a take-over that fails after the worker replaced the
+;; local db must not leave the window on the old content of a db that is gone.
+(defn- <failed-take-over
+  "Runs the take-over of the open graph with a download that fails in
+  `stage`. Resolves to the calls made and the ex-data of the rejection."
+  [stage]
+  (let [calls (atom [])]
+    (-> (p/with-redefs [db-sync/<rtc-download-graph! (fn [& _]
+                                                       (p/rejected (ex-info "db-sync download failed"
+                                                                            {:stage stage})))
+                        db-sync/<get-remote-graphs (fn []
+                                                     (swap! calls conj [:get-remote-graphs])
+                                                     (p/resolved []))
+                        db-sync/<rtc-start! (fn [repo]
+                                              (swap! calls conj [:start repo])
+                                              (p/resolved nil))
+                        repo-handler/remove-repo! (fn [repo & opts]
+                                                    (swap! calls conj (into [:remove-repo repo] opts))
+                                                    (p/resolved nil))
+                        repo-handler/refresh-repos! (fn []
+                                                      (swap! calls conj [:refresh-repos])
+                                                      (p/resolved []))
+                        state/get-current-repo (fn [] "logseq_db_db1")
+                        state/set-current-repo! (fn [repo]
+                                                  (swap! calls conj [:set-current-repo repo]))
+                        db-subs/reset-graph! (fn [graph]
+                                               (swap! calls conj [:reset-graph graph]))
+                        state/pub-event! (fn [event]
+                                           (swap! calls conj [:event event])
+                                           (p/resolved nil))]
+          (db-sync/<rtc-replace-local-with-remote! "logseq_db_db1" "db1" "graph-1" nil))
+        (p/then (fn [_] {:calls @calls :rejected? false}))
+        (p/catch (fn [error] {:calls @calls :rejected? true :data (ex-data error)})))))
+
+(deftest rtc-replace-local-with-remote-removes-a-half-replaced-graph-test
+  (async done
+         (-> (p/let [replaced (<failed-take-over :prepare-import)
+                     finalizing (<failed-take-over :finalize-import)]
+               (doseq [{:keys [calls rejected? data]} [replaced finalizing]]
+                 (is (= [[:remove-repo {:url "logseq_db_db1"} :switch-graph? false]
+                         [:set-current-repo nil]
+                         [:reset-graph nil]
+                         [:refresh-repos]]
+                        calls)
+                     "the rest of the local db is removed and the graph closed; no switch, no sync start")
+                 (is rejected? "the take-over still fails")
+                 (is (true? (:local-graph-removed? data))))
+               (is (= :prepare-import (:stage (:data replaced))) "the worker's error data is kept"))
+             (p/catch (fn [error]
+                        (is false (str error))))
+             (p/finally done))))
+
+(deftest rtc-replace-local-with-remote-keeps-the-local-graph-when-the-download-fails-early-test
+  (async done
+         ;; One after the other: each run redefines the same vars.
+         (-> (p/let [results (p/loop [stages [:fetch-snapshot-download :prepare-e2ee
+                                              :fetch-snapshot-stream :stream-snapshot nil]
+                                      results []]
+                               (if (seq stages)
+                                 (p/let [result (<failed-take-over (first stages))]
+                                   (p/recur (rest stages) (conj results result)))
+                                 results))]
+               (doseq [{:keys [calls rejected? data]} results]
+                 (is (empty? calls) (str "local db untouched at stage " (:stage data)))
+                 (is rejected?)
+                 (is (not (contains? data :local-graph-removed?)))))
+             (p/catch (fn [error]
+                        (is false (str error))))
+             (p/finally done))))
 
 (deftest rtc-download-graph-syncs-auth-state-after-runtime-rebind-test
   (async done

@@ -821,6 +821,7 @@
  :graph.rebind/connect-action "用远程图谱替换本地副本"
  :graph.rebind/desc "已存在名为「{1}」的远程图谱。连接后会下载该远程图谱，本地数据将被服务器上的版本替换。"
  :graph.rebind/error "连接到远程图谱失败：{1}"
+ :graph.rebind/error-local-removed "连接到远程图谱失败：{1}。本地副本已被移除，请在图谱列表中下载该远程图谱。"
  :graph.rebind/footer-hint "从未同步过的本地数据将会丢失。"
  :graph.rebind/not-connected "未连接到同名的远程图谱。点击以连接。"
  :graph.rebind/remote-e2ee-label "已加密："

@@ -708,6 +708,7 @@
  :graph.rebind/connect-action "Lokale Kopie durch Remote-Graphen ersetzen"
  :graph.rebind/desc "Ein Remote-Graph namens „{1}\" existiert bereits. Beim Verbinden wird er heruntergeladen; die lokalen Daten werden durch den Server-Stand ersetzt."
  :graph.rebind/error "Verbinden mit Remote-Graph fehlgeschlagen: {1}"
+ :graph.rebind/error-local-removed "Verbinden mit Remote-Graph fehlgeschlagen: {1}. Die lokale Kopie ist bereits entfernt. Laden Sie den Remote-Graphen in der Graphliste herunter."
  :graph.rebind/footer-hint "Lokale Daten, die nie synchronisiert wurden, gehen dabei verloren."
  :graph.rebind/not-connected "Nicht mit dem gleichnamigen Remote-Graphen verbunden. Klicken zum Verbinden."
  :graph.rebind/remote-e2ee-label "Verschlüsselt:"

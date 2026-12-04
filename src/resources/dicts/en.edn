@@ -821,6 +821,7 @@
  :graph.rebind/connect-action "Replace local copy with remote graph"
  :graph.rebind/desc "A remote graph named \"{1}\" already exists. Connecting downloads it and replaces the local data with the server state."
  :graph.rebind/error "Connect to remote graph failed: {1}"
+ :graph.rebind/error-local-removed "Connect to remote graph failed: {1}. The local copy has already been removed. Download the remote graph from the list of graphs."
  :graph.rebind/footer-hint "Local data that was never synced will be lost."
  :graph.rebind/not-connected "Not connected to the remote graph of the same name. Click to connect."
  :graph.rebind/remote-e2ee-label "Encrypted:"

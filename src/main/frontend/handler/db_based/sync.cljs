@@ -4,6 +4,7 @@
             [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.db.persist :as db-persist]
+            [frontend.db.subs :as db-subs]
             [frontend.handler.notification :as notification]
             [frontend.handler.repo :as repo-handler]
             [frontend.handler.user :as user-handler]
@@ -600,12 +601,44 @@
             (fn []
               (state/set-state! :rtc/uploading? false)))))))
 
+;; The worker's download error names the stage it failed in. From
+;; :prepare-import on the local db is closed, unlinked and recreated empty.
+(defn- local-db-replaced?
+  [download-error]
+  (contains? #{:prepare-import :finalize-import} (:stage (ex-data download-error))))
+
+(defn- <remove-half-replaced-graph!
+  "A take-over failed after the local db was already replaced. What is left
+  is an empty or partial db under the old name, while the window still shows
+  the old content. Remove the rest and close the graph in this window; the
+  remote graph stays in the graph list and can be downloaded from there."
+  [repo]
+  (-> (p/do!
+       (repo-handler/remove-repo! {:url repo} :switch-graph? false)
+       (when (= repo (state/get-current-repo))
+         (state/set-current-repo! nil)
+         (db-subs/reset-graph! nil))
+       (repo-handler/refresh-repos!))
+      (p/catch (fn [error]
+                 (log/error :db-sync/remove-half-replaced-graph-failed
+                            {:repo repo :error error})))))
+
 ;; HYPHA-PATCH-013: resolve a name collision by taking over the remote
 ;; graph. Triggered from the name-collision resolve dialog. The download
 ;; replaces the same-named local db with the server state.
+;;
+;; When the download fails after it replaced the local db, the rejection
+;; carries :local-graph-removed? true.
 (defn <rtc-replace-local-with-remote!
   [repo graph-name remote-graph-id remote-graph-e2ee?]
-  (p/let [_ (<rtc-download-graph! graph-name remote-graph-id (boolean remote-graph-e2ee?))
+  (p/let [_ (-> (<rtc-download-graph! graph-name remote-graph-id (boolean remote-graph-e2ee?))
+                (p/catch (fn [error]
+                           (if (local-db-replaced? error)
+                             (p/let [_ (<remove-half-replaced-graph! repo)]
+                               (throw (ex-info (ex-message error)
+                                               (assoc (ex-data error) :local-graph-removed? true)
+                                               error)))
+                             (throw error)))))
           ;; The renderer still holds the replaced graph: switch first, so a
           ;; failing graph list does not leave it on stale content.
           ;; pub-event! resolves with the handler's promise as its value, so

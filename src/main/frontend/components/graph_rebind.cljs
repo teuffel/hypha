@@ -19,6 +19,7 @@
             [frontend.context.i18n :refer [t]]
             [frontend.handler.db-based.sync :as rtc-handler]
             [frontend.handler.notification :as notification]
+            [frontend.handler.route :as route-handler]
             [frontend.rfx :as rfx]
             [frontend.state :as state]
             [frontend.ui :as ui]
@@ -84,11 +85,20 @@
                                     {:repo repo
                                      :remote-graph-id remote-graph-id
                                      :error e})
-                         (notification/show!
-                          (t :graph.rebind/error
-                             (or (some-> e ex-message)
-                                 (str e)))
-                          :error)))
+                         (let [reason (or (some-> e ex-message)
+                                          (str e))]
+                           (if (:local-graph-removed? (ex-data e))
+                             ;; The local db was already replaced when the
+                             ;; download failed, and is gone. The remote
+                             ;; graph is in the list, ready to download.
+                             (do
+                               (notification/show!
+                                (t :graph.rebind/error-local-removed reason)
+                                :error)
+                               (route-handler/redirect-to-all-graphs))
+                             (notification/show!
+                              (t :graph.rebind/error reason)
+                              :error)))))
               (p/finally (fn []
                            (shui/dialog-close! dialog-id)))))}
        (when replacing? (ui/loading nil))

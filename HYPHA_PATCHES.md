@@ -1256,10 +1256,15 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   prompt (`close-e2ee-blocking-ui!`) closed the dialog right before the
   download replaced the db.
 
-  Known limit: when the download fails after the local db was reset, the
-  dialog closes with an error and the window still shows the old content
-  over an empty or partial db. The header button of Patch #14 offers the
-  take-over again.
+  When the download fails after the worker has replaced the local db
+  (its error names the stage: `:prepare-import` or `:finalize-import`),
+  `<rtc-replace-local-with-remote!` removes the empty or partial rest,
+  closes the graph in the window and rejects with
+  `:local-graph-removed? true`. The dialog then says that the local copy
+  is gone and opens the graph list, where the remote graph can be
+  downloaded. Before that the window kept showing the old content over a
+  db that no longer held it. A failure before that stage leaves the local
+  graph as it was.
 
   Rename-and-upload (third option floated in the design) is
   intentionally out of scope: it touches graph-identity rename code
@@ -1291,6 +1296,9 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - `:rtc/graph-already-exists-resolve` event key is renamed or its
     payload shape changes.
   - `<rtc-download-graph!` changes its signature.
+  - The worker's download error no longer carries `:stage`, or the
+    stage names change (`download-graph-by-id!`): the half-replaced
+    graph is then no longer recognised.
 
 - **Break signal — semantic**:
   - Upstream adds its own name-collision resolution flow. Then the
@@ -1311,6 +1319,8 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - Regression guard: `create-remote-graph-rejects-matching-remote-graph-test`
     (enriched-error assertions) in `frontend.worker.sync.upload-test`
     and `rtc-replace-local-with-remote-downloads-then-starts-sync-test`
+    and `rtc-replace-local-with-remote-removes-a-half-replaced-graph-test`
+    / `...-keeps-the-local-graph-when-the-download-fails-early-test`
     in `frontend.handler.db-based.sync-test`; the three tests in
     `frontend.handler.events.rtc-test` (no X, escape and outside click
     ignored, dialog survives the e2ee password prompt).
