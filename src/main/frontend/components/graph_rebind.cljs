@@ -9,12 +9,18 @@
   downloaded and replaces the same-named local db; local data that was
   never synced is lost, which the dialog says explicitly.
 
+  HYPHA-PATCH-014: `connect-remote-graph-button` opens the same dialog
+  from the header, for the open graph, as soon as the collision exists.
+
   Lives in its own namespace to keep `components/repo.cljs` from
   growing further and to make the patch surface clear."
   (:require [clojure.string :as string]
+            [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.handler.db-based.sync :as rtc-handler]
             [frontend.handler.notification :as notification]
+            [frontend.rfx :as rfx]
+            [frontend.state :as state]
             [frontend.ui :as ui]
             [lambdaisland.glogi :as log]
             [logseq.shui.hooks :as hooks]
@@ -90,3 +96,49 @@
      (when (and (string? remote-graph-id)
                 (not (string/blank? remote-graph-id)))
        [:div.text-xs.opacity-50 (t :graph.rebind/footer-hint)])]))
+
+(defn- use-unbound-remote-graph
+  "The remote graph that carries `repo`'s name while the local db is not
+  bound to it, or nil. Asked again whenever the remote list changes and
+  after an upload or download: both end with the local db bound."
+  [repo]
+  (let [rtc-graphs (rfx/use-sub [:rtc/graphs])
+        downloading? (boolean (rfx/use-sub [:rtc/downloading-graph-uuid]))
+        uploading? (boolean (rfx/use-sub [:rtc/uploading?]))
+        db-worker-ready? (hooks/use-atom-value state/db-worker-ready?)
+        [remote set-remote!] (hooks/use-state nil)]
+    (hooks/use-effect!
+     (fn []
+       (set-remote! nil)
+       (when (and repo db-worker-ready? (not downloading?) (not uploading?))
+         (let [cancelled? (atom false)]
+           (-> (rtc-handler/<unbound-remote-graph repo)
+               (p/then (fn [remote']
+                         (when-not @cancelled?
+                           (set-remote! remote'))))
+               (p/catch (fn [e]
+                          (log/error :graph.rebind/check-failed {:repo repo :error e}))))
+           #(reset! cancelled? true))))
+     [repo rtc-graphs db-worker-ready? downloading? uploading?])
+    remote))
+
+(hsx/defc connect-remote-graph-button
+  "HYPHA-PATCH-014: header button for an open graph that shares its name
+  with a remote graph without being that graph. Such a graph is not synced
+  (see `<rtc-start!`) and cannot be uploaded under its name; the button
+  opens the resolve dialog."
+  [repo]
+  (when-let [{:keys [GraphUUID graph-e2ee? updated-at]} (use-unbound-remote-graph repo)]
+    (ui/tooltip
+     (shui/button-ghost-icon :cloud-off
+                             {:class "hypha-graph-rebind-btn text-warning"
+                              :on-click #(state/pub-event!
+                                          [:rtc/graph-already-exists-resolve
+                                           {:repo repo
+                                            :graph-name (config/db-graph-name repo)
+                                            :remote-graph-id GraphUUID
+                                            :remote-graph-e2ee? graph-e2ee?
+                                            :remote-updated-at updated-at}])})
+     (t :graph.rebind/not-connected)
+     {:trigger-props {:as-child true}})))
+

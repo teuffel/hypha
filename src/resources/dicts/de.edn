@@ -705,13 +705,11 @@
 
  :graph.page/title "Seiten-Graph"
 
- :graph.rebind/banner-action "Verbinden"
- :graph.rebind/banner-desc "Verbinden ersetzt die lokale Kopie durch die Cloud-Version. Lokale Änderungen, die nie synchronisiert wurden, gehen verloren."
- :graph.rebind/banner-title "Diese lokalen Graphen haben denselben Namen wie einer Ihrer Cloud-Graphen"
  :graph.rebind/connect-action "Lokale Kopie durch Remote-Graphen ersetzen"
  :graph.rebind/desc "Ein Remote-Graph namens „{1}\" existiert bereits. Beim Verbinden wird er heruntergeladen; die lokalen Daten werden durch den Server-Stand ersetzt."
  :graph.rebind/error "Verbinden mit Remote-Graph fehlgeschlagen: {1}"
  :graph.rebind/footer-hint "Lokale Daten, die nie synchronisiert wurden, gehen dabei verloren."
+ :graph.rebind/not-connected "Nicht mit dem gleichnamigen Remote-Graphen verbunden. Klicken zum Verbinden."
  :graph.rebind/remote-e2ee-label "Verschlüsselt:"
  :graph.rebind/remote-e2ee-off "nein"
  :graph.rebind/remote-e2ee-on "ja"

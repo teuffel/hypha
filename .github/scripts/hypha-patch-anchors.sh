@@ -100,9 +100,9 @@ check "patch-12b: worker refresh via ui-request" "rg -c 'HYPHA-PATCH-012' src/ma
 check "patch-12c: :hypha-refresh-id-token ui-action" "rg -c 'HYPHA-PATCH-012' src/main/frontend/handler/worker.cljs" "1"
 check "patch-13a: enriched graph-already-exists error" "rg -c 'HYPHA-PATCH-013' src/main/frontend/worker/sync/upload.cljs" "1"
 check "patch-13b: name-collision catch + take-over handler" "rg -c 'HYPHA-PATCH-013' src/main/frontend/handler/db_based/sync.cljs" "2"
-check "patch-13c: resolve dialog event" "rg -c 'HYPHA-PATCH-013' src/main/frontend/handler/events/rtc.cljs" "1"
+check "patch-13c: resolve dialog event + kept open during the e2ee prompt" "rg -c 'HYPHA-PATCH-013' src/main/frontend/handler/events/rtc.cljs" "2"
 check "patch-14a: no demo graph in Hypha mode" "rg -c 'HYPHA-PATCH-014' src/main/frontend/handler.cljs" "1"
-check "patch-14b: name-collision banner" "rg -c 'HYPHA-PATCH-014' src/main/frontend/components/repo.cljs" "3"
+check "patch-14b: connect button for a same-named remote graph in the header" "rg -c 'HYPHA-PATCH-014' src/main/frontend/components/header.cljs" "1"
 check "patch-15a: literal-slash define" "rg -c 'HYPHA-LITERAL-SLASH' deps/common/src/logseq/common/util/namespace.cljs" "3"
 check "patch-15b: literal-slash in outliner validate" "rg -cF 'literal-slash?' deps/outliner/src/logseq/outliner/validate.cljs" "2"
 check "patch-15c: literal-slash in bin/hypha-build (app, compile mode, node adapter)" "rg -c 'HYPHA-LITERAL-SLASH' bin/hypha-build" "4"
@@ -119,6 +119,8 @@ check "patch-25b: client acks its own tx-ids in pull/ok" "rg -c 'HYPHA-PATCH-025
 
 check "patch-26a: server pages the pull" "rg -c 'HYPHA-PATCH-026' deps/db-sync/src/logseq/db_sync/worker/handler/sync.cljs" "1"
 check "patch-26b: client pulls the next page" "rg -c 'HYPHA-PATCH-026' src/main/frontend/worker/sync/handle_message.cljs" "1"
+
+check "patch-27: sync starts only for a graph bound to the remote of its name" "rg -c 'HYPHA-PATCH-027' src/main/frontend/handler/db_based/sync.cljs" "2"
 
 # Future patches: add new check() lines here, parallel to HYPHA_PATCHES.md.
 

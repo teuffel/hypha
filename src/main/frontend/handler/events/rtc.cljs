@@ -18,9 +18,18 @@
   []
   (= :rtc-collaborators (state/get-dialog-id)))
 
+;; HYPHA-PATCH-013: the take-over of an encrypted graph asks for the
+;; password before the local db is replaced. The resolve dialog has to stay
+;; open underneath: it is what keeps the editor of the graph being replaced
+;; blocked.
+(defn- graph-rebind-dialog-open?
+  []
+  (true? (:open? (second (shui/dialog-get graph-rebind/dialog-id)))))
+
 (defn- close-e2ee-blocking-ui!
   []
-  (when-not (rtc-collaborators-dialog?)
+  (when-not (or (rtc-collaborators-dialog?)
+                (graph-rebind-dialog-open?))
     (shui/dialog-close-all!))
   (shui/popup-hide! :download-rtc-graph))
 
@@ -75,9 +84,12 @@
    {:id graph-rebind/dialog-id
     :auto-width? true
     ;; Only the dialog's own buttons close it: it must stay open while the
-    ;; local graph is being replaced.
+    ;; local graph is being replaced. That includes the X in the corner,
+    ;; which the dialog cannot disable during the take-over.
+    :close-btn? false
     :content-props {:onPointerDownOutside #(.preventDefault %)
                     :onEscapeKeyDown #(.preventDefault %)}}))
+
 (defonce ^:private *sync-app-state-cancel! (atom nil))
 
 (defn- sync-app-state!

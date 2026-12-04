@@ -818,13 +818,11 @@
 
  :graph.page/title "页面图谱"
 
- :graph.rebind/banner-action "连接"
- :graph.rebind/banner-desc "连接会用云端版本替换本地副本。从未同步过的本地修改将会丢失。"
- :graph.rebind/banner-title "这些本地图谱与你的云端图谱同名"
  :graph.rebind/connect-action "用远程图谱替换本地副本"
  :graph.rebind/desc "已存在名为「{1}」的远程图谱。连接后会下载该远程图谱，本地数据将被服务器上的版本替换。"
  :graph.rebind/error "连接到远程图谱失败：{1}"
  :graph.rebind/footer-hint "从未同步过的本地数据将会丢失。"
+ :graph.rebind/not-connected "未连接到同名的远程图谱。点击以连接。"
  :graph.rebind/remote-e2ee-label "已加密："
  :graph.rebind/remote-e2ee-off "否"
  :graph.rebind/remote-e2ee-on "是"

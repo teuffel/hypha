@@ -1183,7 +1183,8 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - `src/main/frontend/handler/db_based/sync.cljs` (differentiate
     `<rtc-upload-graph!` catch + add `<rtc-replace-local-with-remote!`)
   - `src/main/frontend/handler/events/rtc.cljs` (new
-    `:rtc/graph-already-exists-resolve` event handler)
+    `:rtc/graph-already-exists-resolve` event handler;
+    `close-e2ee-blocking-ui!` leaves the resolve dialog open)
   - `src/main/frontend/components/graph_rebind.cljs` (new namespace,
     dialog component)
   - `src/resources/dicts/{en,de,zh-cn}.edn` (`:graph.rebind/*` keys)
@@ -1212,9 +1213,17 @@ during weekly upstream-sync, the detection grep is the first thing run; the
      (state/pub-event! [:graph/switch repo {:rtc-download? true}])
      (<rtc-start! repo)))
 
-  ;; handler/events/rtc.cljs: event opens the resolve dialog
+  ;; handler/events/rtc.cljs: event opens the resolve dialog. Only its own
+  ;; buttons close it: no X, no escape, no click outside.
   (defevent! :rtc/graph-already-exists-resolve [[_ payload]]
-    (shui/dialog-open! #(graph-rebind/graph-already-exists-dialog payload) …))
+    (shui/dialog-open! #(graph-rebind/graph-already-exists-dialog payload)
+                       {:close-btn? false …}))
+
+  ;; handler/events/rtc.cljs: the e2ee password prompt closes every dialog
+  ;; first, except this one
+  (when-not (or (rtc-collaborators-dialog?)
+                (graph-rebind-dialog-open?))
+    (shui/dialog-close-all!))
   ```
 - **Rationale**: Before this patch, uploading a local-only graph whose
   name was already taken on the server was a hard dead end. The
@@ -1238,6 +1247,19 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   `hello` message threw `Invalid local tx` while the UI showed
   "Connected". The rebind worker fn and its
   `:thread-api/db-sync-rebind-to-remote` endpoint were removed.
+
+  The dialog is what keeps the editor blocked while the local db is
+  replaced: an edit made meanwhile lands in the new db and is queued for
+  the remote graph. It therefore has no way out but its own buttons, which
+  are disabled during the take-over. Two holes were closed in 2026-12: the
+  X in the corner stayed clickable, and for an encrypted graph the password
+  prompt (`close-e2ee-blocking-ui!`) closed the dialog right before the
+  download replaced the db.
+
+  Known limit: when the download fails after the local db was reset, the
+  dialog closes with an error and the window still shows the old content
+  over an empty or partial db. The header button of Patch #14 offers the
+  take-over again.
 
   Rename-and-upload (third option floated in the design) is
   intentionally out of scope: it touches graph-identity rename code
@@ -1280,16 +1302,18 @@ during weekly upstream-sync, the detection grep is the first thing run; the
 - **Detection**:
   - Structural, automatic:
     `rg -c 'HYPHA-PATCH-013' src/main/frontend/worker/sync/upload.cljs` ⇒ `1`
-    (plus matches in `handler/db_based/sync.cljs`,
-    `handler/events/rtc.cljs`, `components/graph_rebind.cljs`, and the
-    three dict files via `:graph.rebind/*`).
+    (plus `handler/db_based/sync.cljs` ⇒ `2`,
+    `handler/events/rtc.cljs` ⇒ `2`, `components/graph_rebind.cljs`, and
+    the three dict files via `:graph.rebind/*`).
   - Semantic, manual at triage: the catch in `<rtc-upload-graph!` must
     branch on `:db-sync/graph-already-exists`; the dialog's action must
     call `<rtc-replace-local-with-remote!`.
   - Regression guard: `create-remote-graph-rejects-matching-remote-graph-test`
     (enriched-error assertions) in `frontend.worker.sync.upload-test`
     and `rtc-replace-local-with-remote-downloads-then-starts-sync-test`
-    in `frontend.handler.db-based.sync-test`.
+    in `frontend.handler.db-based.sync-test`; the three tests in
+    `frontend.handler.events.rtc-test` (no X, escape and outside click
+    ignored, dialog survives the e2ee password prompt).
 
 - **On break**:
   - Structural rename → re-anchor the patch on the renamed entry point.
@@ -1300,7 +1324,7 @@ during weekly upstream-sync, the detection grep is the first thing run; the
 
 ---
 
-## Patch #14 — Skip demo-graph + rebind-banner for Hypha onboarding
+## Patch #14 — Skip demo-graph + connect button for a same-named remote graph
 
 - **ID**: HYPHA-PATCH-014
 - **Introduced**: Phase 1.6.2 hardening (fresh-browser-session UX),
@@ -1308,11 +1332,12 @@ during weekly upstream-sync, the detection grep is the first thing run; the
 - **Files**:
   - `src/main/frontend/handler.cljs` (skip demo-graph auto-create in
     Hypha mode when no local repos exist yet)
-  - `src/main/frontend/components/repo.cljs` (add
-    `local-graphs-with-remote-name-match` helper + name-collision
-    banner in `repos-cp`)
-  - `src/resources/dicts/{en,de,zh-cn}.edn` (new
-    `:graph.rebind/banner-*` keys, 3 per locale)
+  - `src/main/frontend/components/header.cljs` (renders
+    `graph-rebind/connect-remote-graph-button` for the open graph)
+  - `src/main/frontend/components/graph_rebind.cljs`
+    (`connect-remote-graph-button`, `use-unbound-remote-graph`)
+  - `src/resources/dicts/{en,de,zh-cn}.edn`
+    (`:graph.rebind/not-connected`)
 - **Patch form**:
   ```clojure
   ;; handler.cljs: <restore-or-demo! and <open-startup-repo!
@@ -1326,25 +1351,29 @@ during weekly upstream-sync, the detection grep is the first thing run; the
       (p/resolved nil)
       (repo-handler/new-db! config/demo-repo)))
 
-  ;; components/repo.cljs: new helper + banner injection
-  (defn- local-graphs-with-remote-name-match
-    [local-graphs remote-graphs]
-    (let [remote-names (set (keep :GraphName remote-graphs))]
-      (filter (fn [{:keys [url remote?]}]
-                (and (not remote?)
-                     (contains? remote-names (config/db-graph-name url))))
-              local-graphs)))
+  ;; components/header.cljs: next to the upload button
+  (graph-rebind/connect-remote-graph-button current-repo)
 
-  ;; In repos-cp, between the "Create new" row and "Local graphs" header:
-  (when (seq name-collision-graphs)
-    [:div.cp__hypha-rebind-banner ...
-     ;; one row per collision, each "Connect" button pubs
-     ;; [:rtc/graph-already-exists-resolve ...] — Patch #13's event.
-    ])
+  ;; components/graph_rebind.cljs: shown while the open graph shares its
+  ;; name with a remote graph without being that graph (Patch #27 decides).
+  ;; The click pubs [:rtc/graph-already-exists-resolve ...] — Patch #13's
+  ;; event.
+  (when-let [remote (use-unbound-remote-graph repo)]
+    (shui/button-ghost-icon :cloud-off {...}))
   ```
-- **Line count**: +~70 net code lines (helper + three call sites in
-  handler, helper fn + banner in repos-cp) plus +9 i18n strings (3 keys
-  × 3 locales).
+- **Line count**: +~55 net code lines (helper + three call sites in
+  handler, hook + button in graph_rebind, one call in header) plus 3
+  i18n strings (1 key × 3 locales).
+- **2026-12, banner replaced by the header button**: the first version
+  listed colliding local graphs in a banner on the graphs page. The banner
+  never rendered: `combine-local-&-remote-graphs` merges a local and a
+  remote graph of the same name into one row marked `:remote?`, so no
+  local graph was left to match (the semantic break signal below, which
+  had been true all along). The same merge hides the upload button, so
+  the Patch #13 dialog was unreachable once the remote list had loaded:
+  the graph looked like the cloud graph and silently did not sync. The
+  list cannot tell the two graphs apart, only the graph id in the open db
+  can, hence a button for the open graph.
 - **Upstream sync 2026-12**: upstream replaced the `(empty? repos)`
   branch in `start!` with `<open-startup-repo!`, which falls back from a
   missing startup graph to the next registered graph and then to the
@@ -1372,14 +1401,15 @@ during weekly upstream-sync, the detection grep is the first thing run; the
      when the user clicks "Upload" on a local-only graph whose name
      happens to match a remote. If the user never clicks upload, the
      collision stays invisible and a confusingly-similar local copy
-     can drift. The banner makes this explicit on the graphs list
-     and offers the same one-click resolve.
+     can drift. The header button makes this explicit for the open
+     graph and offers the same resolve.
 
   Combined effect: a fresh browser login goes straight to an empty
   graph picker (which `frontend.hypha.init/<fetch-remote-graphs-after-login!`
   populates within seconds), instead of a demo-graph with foreign
-  contents. Any pre-existing local copies that share a name with a
-  cloud graph get a banner row with a "Connect" button.
+  contents. An open local copy that shares its name with a cloud graph
+  shows a "not connected" button in the header that opens the resolve
+  dialog.
 
 - **Companion change (NOT a patch)**: none.
 
@@ -1404,36 +1434,33 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - `handler.cljs` gains another `(repo-handler/new-db! config/demo-repo)`
     call outside `<new-demo-repo!`, or `<open-startup-repo!` /
     `<restore-or-demo!` are restructured.
-  - `components/repo.cljs/repos-cp` is restructured such that the
-    `local-graphs` / `own-graphs` destructure changes shape.
-  - `:GraphName` field on `:rtc/graphs` records is renamed.
+  - The header no longer renders next to `local-graph-sync-button`, or
+    `header-aux` loses `current-repo`.
+  - `:GraphUUID`, `:graph-e2ee?` or `:updated-at` on `:rtc/graphs`
+    records is renamed.
 
 - **Break signal — semantic**:
   - Upstream changes the empty-repos default to something other than
     demo-graph (e.g. an onboarding wizard). Then the demo-skip
     branch should defer to whatever upstream does in Hypha mode too.
-  - Upstream's `combine-local-&-remote-graphs` starts merging
-    same-name local + remote graphs into a single row (which
-    eliminates the collision). Then the banner becomes dead and can
-    be removed; the resolve still happens via Patch #13's upload-time
-    flow.
+  - Upstream tells a local graph from a same-named remote graph
+    itself (graph list or header). Then the button is redundant.
 
 - **Detection**:
   - Structural, automatic:
     `rg -c 'HYPHA-PATCH-014' src/main/frontend/handler.cljs` ⇒ `1`
-    (plus matches in `components/repo.cljs` and the three dict files).
+    `rg -c 'HYPHA-PATCH-014' src/main/frontend/components/header.cljs` ⇒ `1`
+    (plus `components/graph_rebind.cljs` and the three dict files).
   - Semantic, manual at triage:
     `rg -c 'new-db! config/demo-repo' src/main/frontend/handler.cljs`
-    must stay `1` (the helper itself); the banner in `repos-cp` must
-    call `local-graphs-with-remote-name-match` and render only in Hypha
-    mode.
-  - Regression guard: tests
-    `local-graphs-with-remote-name-match-*` in
-    `frontend.components.repo-test` (3 cases).
+    must stay `1` (the helper itself).
+  - Regression guard: `unbound-remote-graph-test` in
+    `frontend.handler.db-based.sync-test` covers the decision. The button
+    itself has no test.
 
 - **On break**:
   - Structural rename → re-anchor on the new branch shape.
-  - Semantic upstream-merged → remove the banner; the demo-skip
+  - Semantic upstream-merged → remove the button; the demo-skip
     might still be useful but check whether upstream's replacement
     handles the Hypha case.
 
@@ -1960,6 +1987,61 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   - Regression guards: `pull-response-is-paged-test`,
     `pull-ok-page-behind-the-head-pulls-the-next-page-test`.
 - **On break**: re-anchor; drop when upstream pages the pull.
+
+---
+
+## Patch #27 — Sync starts only for a graph bound to the remote of its name
+
+- **ID**: HYPHA-PATCH-027
+- **Introduced**: Review of the "Verbinden" flow, 2026-12
+- **Files**:
+  - `src/main/frontend/handler/db_based/sync.cljs` (`<unbound-remote-graph`,
+    `<rtc-start!`)
+- **Patch form**:
+  ```clojure
+  ;; the remote graph that carries repo's name while the local db is not
+  ;; bound to it (:logseq.kv/graph-uuid missing or another graph's)
+  (defn <unbound-remote-graph [repo] …)
+
+  ;; <rtc-start!
+  (cond
+    (not start?)   …skip, as upstream…
+    unbound-remote (do (log/info :db-sync/skip-start
+                                 {:reason :local-graph-not-bound-to-remote …})
+                       (<rtc-stop!))
+    :else          …start, as upstream…)
+  ```
+- **Line count**: about +25.
+- **Rationale**: The renderer starts sync for every graph whose url is in
+  the remote list, and the worker resolves a graph without an id by name
+  (`<resolve-start-graph-id`, upstream, there for the CLI). A local graph
+  that was never uploaded and only shares its name with a remote one was
+  therefore bound to it: the worker wrote the remote id into the local
+  client-ops store. Without a `local-tx` the start then stopped silently
+  (`:client-op-not-ready`). A graph created for sync whose remote creation
+  had failed (created offline; `local-tx` 0) would have connected, pulled
+  from tx 0 and pushed its own txs into the foreign graph.
+
+  The local db carries the remote graph's id from the moment it is
+  created, uploaded or downloaded (`set-graph-sync-metadata!`,
+  `persist-downloaded-graph-metadata!`, both before `<rtc-start!` is
+  called), so the check holds for every graph that syncs. The worker's
+  lookup by name is left alone; the CLI depends on it.
+- **Additive alternatives considered**: remove the lookup by name in the
+  worker: changes the CLI's `sync start`.
+- **Break signal — structural**: `<rtc-start!` is restructured;
+  `:thread-api/get-rtc-graph-uuid` stops returning `:logseq.kv/graph-uuid`.
+- **Break signal — semantic**: a flow starts sync before the graph id is in
+  the local db (the start is then skipped until the next trigger); upstream
+  checks the binding itself → drop.
+- **Detection**:
+  - Structural, automatic:
+    `rg -c 'HYPHA-PATCH-027' src/main/frontend/handler/db_based/sync.cljs` ⇒ `2`
+  - Regression guards:
+    `rtc-start-skips-a-local-graph-that-only-shares-the-remote-name-test`,
+    `rtc-start-starts-a-graph-bound-to-the-remote-of-its-name-test`,
+    `unbound-remote-graph-test` (`frontend.handler.db-based.sync-test`).
+- **On break**: re-anchor; drop when upstream checks the binding.
 
 ---
 

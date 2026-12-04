@@ -103,6 +103,24 @@
   (p/let [graph-uuid (state/<invoke-db-worker :thread-api/get-rtc-graph-uuid repo)]
     (some-> graph-uuid str)))
 
+;; HYPHA-PATCH-027: a local graph and a remote graph are the same graph only
+;; when the local db carries the remote graph's id. The graph list and the
+;; sync start match by name (url), which also holds for a local graph that
+;; was never uploaded and merely shares its name with a remote one.
+(defn <unbound-remote-graph
+  "Resolves to the remote graph that carries `repo`'s name while the local db
+  is not bound to it: its :logseq.kv/graph-uuid is missing or another
+  graph's. Resolves to nil when no remote graph has that name, or when the
+  local db is that graph."
+  [repo]
+  (if-let [remote (remote-graph repo)]
+    (p/let [local-graph-uuid (<get-rtc-graph-uuid repo)]
+      (when-not (and local-graph-uuid
+                     (= (string/lower-case local-graph-uuid)
+                        (some-> (:GraphUUID remote) str string/lower-case)))
+        remote))
+    (p/resolved nil)))
+
 (defn- <get-rtc-graph-e2ee?
   [repo]
   (state/<invoke-db-worker :thread-api/get-key-value repo :logseq.kv/graph-rtc-e2ee?))
@@ -251,8 +269,27 @@
 
 (defn <rtc-start!
   [repo & {:keys [stop-before-start?]}]
-  (p/let [_ (<wait-for-db-worker-ready!)]
-    (if (should-start-rtc? repo)
+  (p/let [_ (<wait-for-db-worker-ready!)
+          start? (should-start-rtc? repo)
+          ;; HYPHA-PATCH-027: the worker resolves a graph without an id by
+          ;; name. A local graph that only shares its name with a remote
+          ;; one would be bound to it and, when it was created for sync
+          ;; (local-tx 0), pull and push against the foreign graph.
+          unbound-remote (when start? (<unbound-remote-graph repo))]
+    (cond
+      (not start?)
+      (do
+        (log/info :db-sync/skip-start {:repo repo :reason :graph-not-in-remote-list
+                                       :remote-graphs-loading? (:rtc/loading-graphs? (state/get-state))})
+        (<rtc-stop!))
+
+      unbound-remote
+      (do
+        (log/info :db-sync/skip-start {:repo repo :reason :local-graph-not-bound-to-remote
+                                       :remote-graph-uuid (:GraphUUID unbound-remote)})
+        (<rtc-stop!))
+
+      :else
       (do
         (log/info :db-sync/start {:repo repo :stop-before-start? stop-before-start?})
         ;; A manual force-resync passes :stop-before-start? true so the worker
@@ -260,11 +297,7 @@
         ;; active-client-for? (WS in CONNECTING/OPEN) and never reconnects.
         (p/let [_ (when stop-before-start? (<rtc-stop!))
                 _ (<sync-auth-state-to-db-worker!)]
-          (state/<invoke-db-worker :thread-api/db-sync-start repo)))
-      (do
-        (log/info :db-sync/skip-start {:repo repo :reason :graph-not-in-remote-list
-                                       :remote-graphs-loading? (:rtc/loading-graphs? (state/get-state))})
-        (<rtc-stop!)))))
+          (state/<invoke-db-worker :thread-api/db-sync-start repo))))))
 
 (defonce ^:private debounced-update-presence
   (util/debounce

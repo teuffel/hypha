@@ -324,49 +324,6 @@
                                                      (state/set-state! :rtc/loading-graphs? false)))))))))}
               (t :graph/leave-action))))))]]]))
 
-;; HYPHA-PATCH-014: identify local-only graphs whose name matches an
-;; existing remote graph the user already owns. These are the graphs
-;; that would hit Patch #13's name-collision dialog on upload; we
-;; surface a banner so the user can take over the remote graph without
-;; first trying — and failing — to upload.
-(defn- local-graphs-with-remote-name-match
-  [local-graphs remote-graphs]
-  (let [remote-names (set (keep :GraphName remote-graphs))]
-    (filter (fn [{:keys [url remote?]}]
-              (and (not remote?)
-                   (contains? remote-names (config/db-graph-name url))))
-            local-graphs)))
-
-;; HYPHA-PATCH-014: rendered by repos-cp in Hypha mode.
-(hsx/defc name-collision-banner
-  "One row per local graph that collides by name with one of the user's own
-  remote graphs. Each \"Connect\" button triggers the Patch #13 resolve
-  dialog without requiring an upload click first."
-  [local-graphs own-graphs]
-  (let [name-collision-graphs (local-graphs-with-remote-name-match local-graphs own-graphs)]
-    (when (seq name-collision-graphs)
-      [:div.cp__hypha-rebind-banner.bg-amber-02.border.border-amber-06.rounded.p-3.mb-6.flex.flex-col.gap-2
-       [:div.text-sm.font-medium (t :graph.rebind/banner-title)]
-       [:div.text-xs.opacity-80 (t :graph.rebind/banner-desc)]
-       (for [{:keys [url]} name-collision-graphs]
-         (let [graph-name (config/db-graph-name url)
-               match (first (filter #(= graph-name (:GraphName %)) own-graphs))]
-           [:div.flex.flex-row.items-center.gap-2.text-sm
-            {:key url}
-            [:span.flex-1.font-mono graph-name]
-            (shui/button
-             {:variant :outline
-              :size :sm
-              :on-click
-              #(state/pub-event!
-                [:rtc/graph-already-exists-resolve
-                 {:repo url
-                  :graph-name graph-name
-                  :remote-graph-id (:GraphUUID match)
-                  :remote-graph-e2ee? (:graph-e2ee? match)
-                  :remote-updated-at (:updated-at match)}])}
-             (t :graph.rebind/banner-action))]))])))
-
 (hsx/defc repos-cp
   []
   (let [session (rfx/use-sub [:auth/graph-session])
@@ -413,10 +370,6 @@
              :class "add-existing-graph-btn"
              :data-testid "add-existing-graph"
              :on-click choose-existing-local-graph-source!)])])
-
-      ;; HYPHA-PATCH-014: name-collision hint banner (Hypha mode only).
-      (when hypha-config/hypha-mode?
-        (name-collision-banner local-graphs own-graphs))
 
       [:div
        [:h2.text-lg.font-medium.mb-4 (t :graph/local-graphs)]

@@ -464,10 +464,14 @@
                                       :rtc/loading-graphs? false))
            (-> (p/with-redefs [user-handler/<ensure-id&access-token! (fn [] (p/resolved true))
                                state/get-rtc-graphs (fn [] [{:url "demo-graph"
+                                                             :GraphUUID "11111111-1111-1111-1111-111111111111"
                                                              :graph-ready-for-use? true}])
                                state/<invoke-db-worker (fn [& args]
-                                                         (swap! calls conj args)
-                                                         (p/resolved :ok))]
+                                                         (if (= :thread-api/get-rtc-graph-uuid (first args))
+                                                           (p/resolved #uuid "11111111-1111-1111-1111-111111111111")
+                                                           (do
+                                                             (swap! calls conj args)
+                                                             (p/resolved :ok))))]
                  (db-sync/<rtc-start! "demo-graph"))
                (p/then (fn [_]
                          (is (= :thread-api/sync-app-state (ffirst @calls)))
@@ -493,6 +497,88 @@
                (p/finally (fn []
                             (reset! state/*db-worker worker-prev)
                             (state/replace-state! state-prev)))))))
+
+
+;; HYPHA-PATCH-027: the remote list matches a graph by name. Only the graph
+;; id in the local db says whether it is the same graph.
+(defn- <rtc-start-calls
+  "Calls `<rtc-start!` for a local graph whose db holds `local-graph-uuid`,
+  with one remote graph of the same name. Resolves to the worker calls."
+  [local-graph-uuid]
+  (let [worker-prev @state/*db-worker
+        state-prev (state/get-state)
+        calls (atom [])]
+    (reset! state/*db-worker :worker)
+    (state/swap-state! assoc
+                       :rtc/uploading? false
+                       :rtc/loading-graphs? false)
+    (-> (p/with-redefs [user-handler/<ensure-id&access-token! (fn [] (p/resolved true))
+                        state/get-rtc-graphs (fn [] [{:url "logseq_db_notes"
+                                                      :GraphUUID "11111111-1111-1111-1111-111111111111"}])
+                        state/<invoke-db-worker (fn [& args]
+                                                  (if (= :thread-api/get-rtc-graph-uuid (first args))
+                                                    (p/resolved local-graph-uuid)
+                                                    (do
+                                                      (swap! calls conj args)
+                                                      (p/resolved :ok))))]
+          (db-sync/<rtc-start! "logseq_db_notes"))
+        (p/then (fn [_] @calls))
+        (p/finally (fn []
+                     (reset! state/*db-worker worker-prev)
+                     (state/replace-state! state-prev))))))
+
+(deftest rtc-start-skips-a-local-graph-that-only-shares-the-remote-name-test
+  (async done
+         (-> (p/let [never-uploaded (<rtc-start-calls nil)
+                     other-graph (<rtc-start-calls #uuid "22222222-2222-2222-2222-222222222222")]
+               (doseq [[label calls] {"no graph id in the local db" never-uploaded
+                                      "the local db belongs to another remote graph" other-graph}]
+                 (is (not-any? #(= :thread-api/db-sync-start (first %)) calls) label)
+                 (is (some #(= :thread-api/db-sync-stop (first %)) calls) label))
+               (finish-async-test! done))
+             (p/catch (fn [error]
+                        (is false (str error))
+                        (finish-async-test! done))))))
+
+(deftest rtc-start-starts-a-graph-bound-to-the-remote-of-its-name-test
+  (async done
+         (-> (p/let [calls (<rtc-start-calls #uuid "11111111-1111-1111-1111-111111111111")]
+               (is (= [:thread-api/db-sync-start "logseq_db_notes"] (last calls)))
+               (finish-async-test! done))
+             (p/catch (fn [error]
+                        (is false (str error))
+                        (finish-async-test! done))))))
+
+(deftest unbound-remote-graph-test
+  (async done
+         (let [remote {:url "logseq_db_notes"
+                       :GraphUUID "11111111-1111-1111-1111-111111111111"}
+               worker-calls (atom 0)
+               <unbound (fn [repo local-graph-uuid]
+                          (p/with-redefs [state/get-rtc-graphs (fn [] [remote])
+                                          state/<invoke-db-worker (fn [& _]
+                                                                    (swap! worker-calls inc)
+                                                                    (p/resolved local-graph-uuid))]
+                            (db-sync/<unbound-remote-graph repo)))]
+           (-> (p/let [no-remote (<unbound "logseq_db_other" nil)
+                       _ (is (zero? @worker-calls) "no remote graph of that name: the db is not asked")
+                       never-uploaded (<unbound "logseq_db_notes" nil)
+                       other-graph (<unbound "logseq_db_notes" #uuid "22222222-2222-2222-2222-222222222222")
+                       same-graph (<unbound "logseq_db_notes" #uuid "11111111-1111-1111-1111-111111111111")
+                       upper-case-id (p/with-redefs [state/get-rtc-graphs
+                                                     (fn [] [(update remote :GraphUUID string/upper-case)])
+                                                     state/<invoke-db-worker
+                                                     (fn [& _] (p/resolved #uuid "11111111-1111-1111-1111-111111111111"))]
+                                       (db-sync/<unbound-remote-graph "logseq_db_notes"))]
+                 (is (nil? no-remote))
+                 (is (= remote never-uploaded))
+                 (is (= remote other-graph))
+                 (is (nil? same-graph))
+                 (is (nil? upper-case-id) "ids are compared without regard to case")
+                 (finish-async-test! done))
+               (p/catch (fn [error]
+                          (is false (str error))
+                          (finish-async-test! done)))))))
 
 (deftest rtc-download-graph-emits-feedback-before-snapshot-fetch-test
   (let [trace (atom [])

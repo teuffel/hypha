@@ -11,6 +11,7 @@
             [frontend.components.block.breadcrumb-model :as breadcrumb-model]
             [frontend.components.email :as email-component]
             [frontend.components.export :as export]
+            [frontend.components.graph-rebind :as graph-rebind]
             [frontend.components.page-menu :as page-menu]
             [frontend.components.plugins :as plugins]
             [frontend.components.repo :as repo]
@@ -599,6 +600,11 @@
 
        (when-let [graph (current-local-uploadable-graph db-rtc-uuid)]
          (local-graph-sync-button graph downloading?))
+
+       ;; HYPHA-PATCH-014: the open graph shares its name with a remote graph
+       ;; without being that graph. Neither the sync indicator nor the upload
+       ;; button above shows for it.
+       (graph-rebind/connect-remote-graph-button current-repo)
 
        (when (and (not= (state/get-current-route) :home)
                   (not custom-home-page?))
