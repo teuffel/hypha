@@ -15,6 +15,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.hypha
+      args:
+        # Shown in the app as its revision. Optional, e.g.
+        #   HYPHA_REVISION=$(git describe --tags --always) docker compose ... build
+        HYPHA_REVISION: ${HYPHA_REVISION:-dev}
     image: hypha:latest
     init: true
     restart: unless-stopped

@@ -77,6 +77,13 @@ WORKDIR /build
 # build outputs + git history out.
 COPY . .
 
+# What the app reports as its revision (help panel, settings, bug report).
+# The build context has no .git, so without this the bundle says "dev" and
+# a running instance cannot tell which release it is. The release workflow
+# passes the tag; a local build may pass anything (e.g. `git describe`).
+ARG HYPHA_REVISION=dev
+ENV LOGSEQ_REVISION=${HYPHA_REVISION}
+
 # Run the full release pipeline. This produces:
 #   /build/static/                              browser-loadable bundle
 #   /build/hypha-server/dist/                   compiled TS server
