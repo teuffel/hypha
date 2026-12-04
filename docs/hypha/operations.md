@@ -137,6 +137,30 @@ access code. The HttpOnly session cookie is still in the browser, so the
 re-login is one click away (no code re-entry needed if the session cookie
 hasn't expired).
 
+## REST API and personal access tokens
+
+The node-adapter's REST API is reachable under `/api/v1/` on the app
+origin; `/openapi.json` describes it. Requests authenticate with a
+personal access token:
+
+1. In the app: Settings → Personal access tokens. Pick a graph, a
+   permission (read, write or both) and an expiry of at most one year.
+   The token (`logseq_pat_...`) is shown once.
+2. Send it as a bearer token:
+
+   ```bash
+   curl -H "Authorization: Bearer logseq_pat_..." \
+     https://hypha.example.com/api/v1/graphs
+   ```
+
+A token is bound to one graph. Tokens are stored hashed in `./data` and,
+unlike the session JWT, keep working across container restarts. Revoke
+them on the same settings page. Managing tokens needs a logged-in
+session; a token cannot create or list tokens.
+
+The API works on graphs without end-to-end encryption. For an encrypted
+graph the server holds no readable content.
+
 ## Backup
 
 Everything persistent lives in `./data/`:
@@ -176,7 +200,7 @@ cd hypha
 docker compose -f docker-compose.hypha.prod.yml down
 
 # 2. Pin the new version (recommended for real data) and pull.
-export HYPHA_VERSION=v0.1.6.2
+export HYPHA_VERSION=v0.2.2.0
 docker compose -f docker-compose.hypha.prod.yml pull
 
 # 3. Start.
@@ -210,9 +234,13 @@ login) and only then pushes `vX.Y.Z` + `vX.Y` + `latest` to GHCR, finally
 opening a GitHub Release.
 
 ```bash
-git tag v0.1.6.2
-git push origin v0.1.6.2
+git tag -a v0.2.2.0 -m "Hypha v0.2.2.0"
+git push origin v0.2.2.0
 ```
+
+The tag also becomes the revision the app shows in its help panel
+(build arg `HYPHA_REVISION`). A local `docker compose ... build` reports
+`dev` unless you set `HYPHA_REVISION` yourself.
 
 After the first release, set the GHCR package visibility to Public once
 (GitHub → Packages → hypha → Package settings → Change visibility), so

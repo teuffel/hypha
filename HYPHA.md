@@ -20,6 +20,7 @@ the same app on their own server.
 | **Asset cache eviction** | Phase 1.6.1 background LRU eviction of cached asset binaries (`navigator.storage.estimate` + IDB cleanup) |
 | **Installable PWA + quick capture** | Web manifest so the instance installs as a real app, plus an Android share target and a desktop bookmarklet that drop links into today's journal ([quick-capture.md](docs/hypha/quick-capture.md)) |
 | **Upload-failure visibility** | Cloud-upload errors surface as user notifications instead of silent spinners |
+| **REST API with access tokens** | Upstream's graph API under `/api/v1/` and its personal access tokens (Settings → Personal access tokens) work against your own server ([operations.md](docs/hypha/operations.md#rest-api-and-personal-access-tokens)) |
 | **0 backend services** | No Postgres, no Redis, no managed Cloudflare deployment — just node + sqlite in one container |
 
 ## Quick start
@@ -31,7 +32,7 @@ git clone https://github.com/teuffel/hypha.git
 cd hypha
 cp .env.example .env              # then edit HYPHA_ACCESS_CODE_HASH
 mkdir -p data
-export HYPHA_VERSION=v0.1.6.2     # pin a release; omit to use :latest
+export HYPHA_VERSION=v0.2.2.0     # pin a release; omit to use :latest
 docker compose -f docker-compose.hypha.prod.yml pull
 docker compose -f docker-compose.hypha.prod.yml up -d
 # open http://localhost:3000
@@ -87,9 +88,10 @@ Every patch line is inventoried in [`HYPHA_PATCHES.md`](HYPHA_PATCHES.md)
 with rationale and a structural-break detection grep, so upstream-sync
 merges flag patches that need re-anchoring.
 
-As of this commit the inventory stands at **9 of a self-imposed 20-patch
-soft cap** (45 %). Beyond ~50 % the project would refactor the
-interception strategy instead of adding more touch-points.
+As of the upstream sync of 2026-12 the inventory lists **22 patches**,
+above the self-imposed soft cap of 20. The cap exists to prompt a
+refactoring of the interception strategy instead of adding more
+touch-points; that refactoring is still open.
 
 ## Issues, PRs, support
 
