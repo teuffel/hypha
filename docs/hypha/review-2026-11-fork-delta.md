@@ -482,7 +482,7 @@ steht unten, was bleibt.
 Durchgesehen: die Commits des Tages, das Image `v0.2.2.0`, `hypha-server`
 und die beiden offenen Punkte "Verbinden" und Sync-Checksumme.
 `hypha-server`-Tests (112), `bb dev:lint-and-test` und die Tests von
-`deps/db-sync` (276) sind im Dev-Container gruen, die Playwright-Suite von
+`deps/db-sync` (277) sind im Dev-Container gruen, die Playwright-Suite von
 `hypha-server` (19) auf dem Host. Am gebauten Image geprueft: Groesse, Start als Benutzer `node` mit
 root-eigenen App-Dateien, Login, Graphliste, REST-API, Token ueber einen
 Neustart hinweg, und der "Verbinden"-Ablauf im Browser (siehe unten).
@@ -499,6 +499,7 @@ Neustart hinweg, und der "Verbinden"-Ablauf im Browser (siehe unten).
 | `79260b5fdb` | "Verbinden": Sync startet nur fuer einen Graphen, der die ID des gleichnamigen Remote-Graphen traegt (Patch #27); Knopf in der Kopfleiste statt des nie sichtbaren Banners; Dialog ohne X und offen unter der E2EE-Passwortabfrage |
 | `d0db75f60c` | "Verbinden": nach einem Abbruch, der die lokale DB schon ersetzt hatte, wird der Graph geschlossen statt weiter den alten Inhalt zu zeigen |
 | `be0a95d423` | Sync-Checksumme: grosse Titel und Papierkorb zaehlen auf Client und Server gleich, die Formel hat eine Version (Patch #28) |
+| `9b1dc85545` | Papierkorb: der lokale Abgleich loescht nichts mehr, worauf ein lebender Block noch verweist (Patch #29) |
 
 ## "Verbinden" im Einzelnen
 
@@ -573,7 +574,7 @@ echten Outliner-Funktionen, nach jeder Transaktion "fortgeschrieben =
 neu berechnet", Serverstand (behaelt alles) gegen Clientstand (geleert);
 das erneute Oeffnen eines Graphen mit altem Wert in einer echten
 SQLite-Datenbank;
-`deps/db-sync` 276 Tests, Sync-Tests des Clients 256, alle gruen. Mit
+`deps/db-sync` 277 Tests, Sync-Tests des Clients 256, alle gruen. Mit
 abgeschalteten Regeln schlagen die neuen Tests fehl.
 
 ## Was bleibt
@@ -584,14 +585,18 @@ abgeschalteten Regeln schlagen die neuen Tests fehl.
   `GET /sync/<graph-id>/checksum/diagnostics`, dazu
   `select key, value from sync_meta` in `data/graphs/<graph-id>/db.sqlite`
   (`checksum-version` muss 2 sein).
-- **Eine bekannte Restabweichung.** Das Leeren des Papierkorbs schreibt auf
-  dem Client auch den Titel eines lebenden Blocks um, der auf etwas im
-  Papierkorb verwies (aus dem Verweis wird Text), und synchronisiert das
-  nicht. Das ist ein echter Unterschied im Inhalt, kein Formelproblem;
-  Client und Server weichen bei so einem Block ab, bis er bearbeitet wird.
-  Beheben liesse es sich, indem diese Umschreibungen synchronisiert werden.
-  Ob das am echten Graphen vorkommt, zeigt die Diagnose (die abweichenden
-  Bloecke stehen dort einzeln).
+- **Verweise in den Papierkorb (Patch #29, behoben).** Das Leeren des
+  Papierkorbs schrieb auf dem Client auch den Titel eines lebenden Blocks
+  um, der auf etwas im Papierkorb verwies (aus dem Verweis wurde Text), und
+  synchronisierte das nicht. Nachgestellt: Seite loeschen, waehrend ein
+  Block anderswo auf einen ihrer Bloecke verweist; nach dem Leeren stand
+  beim Client der Text, beim Server der Verweis, die Checksummen wichen ab.
+  Jetzt bleibt eine Wurzel im Papierkorb, solange von ausserhalb noch auf
+  sie verwiesen wird; der Verweis funktioniert weiter wie in den 30 Tagen
+  davor. Von Hand endgueltig loeschen geht weiter und ist synchronisiert.
+  Ein Geraet, das so eine Wurzel schon frueher geleert hat, traegt den
+  umgeschriebenen Titel noch; die Diagnose zeigt solche Bloecke einzeln, sie
+  stimmen wieder, sobald der Block bearbeitet wird.
 - **Meldung im Release-Build.** Ein Unterschied wird weiter nur in
   Dev-/Test-Builds geloggt (`worker/sync/handle_message.cljs`,
   `dev-or-test?`). Das lohnt sich erst zu aendern, wenn die Pruefung am
