@@ -32,7 +32,7 @@ git clone https://github.com/teuffel/hypha.git
 cd hypha
 cp .env.example .env              # then edit HYPHA_ACCESS_CODE_HASH
 mkdir -p data
-export HYPHA_VERSION=v0.2.2.0     # pin a release; omit to use :latest
+export HYPHA_VERSION=v0.2.3.0     # pin a release; omit to use :latest
 docker compose -f docker-compose.hypha.prod.yml pull
 docker compose -f docker-compose.hypha.prod.yml up -d
 # open http://localhost:3000

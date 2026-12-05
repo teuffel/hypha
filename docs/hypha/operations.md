@@ -206,7 +206,7 @@ cd hypha
 docker compose -f docker-compose.hypha.prod.yml down
 
 # 2. Pin the new version (recommended for real data) and pull.
-export HYPHA_VERSION=v0.2.2.0
+export HYPHA_VERSION=v0.2.3.0
 docker compose -f docker-compose.hypha.prod.yml pull
 
 # 3. Start.
@@ -240,8 +240,8 @@ login, REST API, plugin origin) and only then pushes `vX.Y.Z` + `vX.Y` +
 `latest` to GHCR, finally opening a GitHub Release.
 
 ```bash
-git tag -a v0.2.2.0 -m "Hypha v0.2.2.0"
-git push origin v0.2.2.0
+git tag -a v0.2.3.0 -m "Hypha v0.2.3.0"
+git push origin v0.2.3.0
 ```
 
 The tag also becomes the revision the app shows in its help panel
