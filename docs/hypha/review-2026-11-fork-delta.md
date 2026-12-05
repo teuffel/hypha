@@ -481,9 +481,9 @@ steht unten, was bleibt.
 
 Durchgesehen: die Commits des Tages, das Image `v0.2.2.0`, `hypha-server`
 und die beiden offenen Punkte "Verbinden" und Sync-Checksumme.
-`hypha-server`-Tests (112) und `bb dev:lint-and-test` (2860 Tests) sind im
-Dev-Container gruen, die Playwright-Suite von `hypha-server` (19) auf dem
-Host. Am gebauten Image geprueft: Groesse, Start als Benutzer `node` mit
+`hypha-server`-Tests (112), `bb dev:lint-and-test` und die Tests von
+`deps/db-sync` (275) sind im Dev-Container gruen, die Playwright-Suite von
+`hypha-server` (19) auf dem Host. Am gebauten Image geprueft: Groesse, Start als Benutzer `node` mit
 root-eigenen App-Dateien, Login, Graphliste, REST-API, Token ueber einen
 Neustart hinweg, und der "Verbinden"-Ablauf im Browser (siehe unten).
 
@@ -497,6 +497,8 @@ Neustart hinweg, und der "Verbinden"-Ablauf im Browser (siehe unten).
 | `b0b329aa1c` | `bin/hypha-build` installiert immer mit `--frozen-lockfile`; die Bedingung hing an `packages/ui/node_modules`, das es nicht mehr gibt, und griff in keinem frischen Checkout |
 | `22571c4d24` | CI: der Container-Smoke prueft die REST-API (`/openapi.json`, Tokenliste mit Hypha-Token); die Schema-Version im Release-Text wird aus `schema.cljs` gelesen |
 | `79260b5fdb` | "Verbinden": Sync startet nur fuer einen Graphen, der die ID des gleichnamigen Remote-Graphen traegt (Patch #27); Knopf in der Kopfleiste statt des nie sichtbaren Banners; Dialog ohne X und offen unter der E2EE-Passwortabfrage |
+| `d0db75f60c` | "Verbinden": nach einem Abbruch, der die lokale DB schon ersetzt hatte, wird der Graph geschlossen statt weiter den alten Inhalt zu zeigen |
+| `be0a95d423` | Sync-Checksumme: grosse Titel und Papierkorb zaehlen auf Client und Server gleich, die Formel hat eine Version (Patch #28) |
 
 ## "Verbinden" im Einzelnen
 
@@ -528,55 +530,70 @@ Geraet A startet der Sync wie vorher. Nicht im Browser geprueft ist der
 verschluesselte Fall (Passwortabfrage waehrend der Uebernahme); dafuer gibt
 es nur den Test in `frontend.handler.events.rtc-test`.
 
-Offen bleibt: bricht der Download ab, nachdem die lokale DB geleert wurde,
-schliesst der Dialog mit einer Fehlermeldung und das Fenster zeigt den alten
-Inhalt ueber einer leeren oder unvollstaendigen DB. Der Knopf in der
-Kopfleiste bietet die Uebernahme danach erneut an.
+Nachgezogen (`d0db75f60c`): bricht der Download ab, nachdem der Worker die
+lokale DB schon ersetzt hat (sein Fehler nennt die Stufe, ab
+`:prepare-import`), wird der Rest entfernt, der Graph im Fenster geschlossen
+und die Graphliste geoeffnet; die Meldung sagt, dass die lokale Kopie weg ist
+und der Remote-Graph dort heruntergeladen werden kann. Vorher zeigte das
+Fenster den alten Inhalt weiter, bearbeitbar, ueber einer leeren oder
+halb importierten DB. Ein Abbruch vor dieser Stufe laesst den lokalen
+Graphen wie er war. Per Test geprueft, nicht im Browser.
 
-# ToDo: Sync-Checksumme als Warnsignal brauchbar machen
+# Sync-Checksumme (Patch #28)
 
-Urspruenglich 2026-11-15, am 2026-12-04 am Code nachgeprueft. Es fehlen
-keine Daten und nichts haengt funktional an der Checksumme; sie ist heute
-aber auch kein Warnsignal: ein Unterschied wird nur in Dev-/Test-Builds
-geloggt (`worker/sync/handle_message.cljs`, `dev-or-test?`), ein
-Release-Build meldet nie etwas.
+Urspruenglich als ToDo vom 2026-11-15: Daemon, Server gespeichert und Server
+neu berechnet lieferten drei verschiedene Werte, ohne dass Daten fehlten.
+Am 2026-12-04 am Code nachgeprueft und die Formel angepasst. Es fehlt die
+Pruefung am echten Graphen.
 
-Beobachtung vom 2026-11-15: Daemon, Server gespeichert und Server neu
-berechnet lieferten drei verschiedene Werte. Der Upstream-Sync vom 2026-12
-hat an den Ursachen nichts geaendert (`checksum.cljs` ist unveraendert).
+## Was geaendert ist
 
-1. **Ausgelagerte Titel** (nur Graphen ohne E2EE). Der Server haelt fuer
-   einen Titel ueber 4096 Bytes den leeren Platzhalter und hasht den, jeder
-   Client hasht den Volltext. Der damalige Vorschlag, stattdessen das
-   `large-title-object` zu hashen, geht nicht: der hochladende Client
-   bekommt dieses Datom nie. Symmetrisch waere eine Groessenregel in
-   `logseq.db-sync.checksum` (Titel ueber dem Limit zaehlt als leer).
-2. **Papierkorb.** Der Recycle-GC loescht lokal endgueltig
-   (`:persist-op? false`), der Server behaelt alles. `deleted-at` steht nur
-   an der Wurzel, der GC entfernt aber den ganzen Teilbaum, dazu Views,
-   Property-Historie und Reaktionen. "Eintraege mit `deleted-at`
-   ausklammern" reicht deshalb nicht. Zwei Wege: den GC synchronisieren
-   (kleiner, loescht aber fuer alle Geraete und ist nicht rueckholbar) oder
-   Papierkorb-Teilbaeume aus der Checksumme nehmen (mehr Code in der
-   inkrementellen Fortschreibung, loescht nichts).
-3. **Gespeichert ungleich neu berechnet.** Eine Ursache folgt aus 1: beim
-   Snapshot-Upload uebernimmt der Server die Checksumme des Clients
-   (Volltext), seine eigenen Zeilen tragen Platzhalter. Ob darueber hinaus
-   ein Fehler in der Fortschreibung steckt, laesst sich nur an den echten
-   Daten entscheiden, nachdem 1 und 2 behoben sind.
+1. **Ausgelagerte Titel.** Ein Titel ueber 4096 UTF-8-Bytes zaehlt auf
+   beiden Seiten als leer. Der Server haelt dafuer nur den Platzhalter, jeder
+   Client den Volltext. Der fruehere Vorschlag, das `large-title-object` zu
+   hashen, ging nicht: der hochladende Client bekommt dieses Datom nie.
+2. **Papierkorb.** Was im Papierkorb liegt, zaehlt auf keiner Seite, egal ob
+   der Client ihn schon geleert hat. `deleted-at` steht nur an der Wurzel;
+   ausgenommen ist deshalb alles, was ueber `:block/parent`, `:block/page`
+   oder `:logseq.property/view-for` an einer Wurzel haengt: der Teilbaum
+   eines Blocks, die Bloecke und Unterseiten einer Seite, und die Ansichten
+   dazu (die damals gezaehlten View-Bloecke). Nichts wird geloescht.
+3. **Gespeichert ungleich neu berechnet.** Eine Ursache war Punkt 1: beim
+   Snapshot-Upload uebernahm der Server die Checksumme des Clients
+   (Volltext), seine eigenen Zeilen trugen Platzhalter. Die Formel hat jetzt
+   eine Version, die neben dem Wert gespeichert wird. Ein Wert ohne oder mit
+   anderer Version wird einmal neu berechnet: auf dem Server beim Oeffnen des
+   Graphen und vor der naechsten Fortschreibung, auf dem Client beim Oeffnen.
+   Der gespeicherte Serverwert muss also nicht von Hand zurueckgesetzt
+   werden; das erste Oeffnen jedes Graphen nach dem Update rechnet einmal
+   voll.
 
-Nicht umgesetzt, weil es Entscheidungen und die echten Daten braucht:
+Getestet: Loeschen, Leeren des Papierkorbs und Wiederherstellen mit den
+echten Outliner-Funktionen, nach jeder Transaktion "fortgeschrieben =
+neu berechnet", Serverstand (behaelt alles) gegen Clientstand (geleert);
+`deps/db-sync` 275 Tests, Sync-Tests des Clients 256, alle gruen. Mit
+abgeschalteten Regeln schlagen die neuen Tests fehl.
 
-- Welcher Weg fuer den Papierkorb.
-- Die Formel aendert sich in Upstream-Code, der bei jeder Transaktion auf
-  Client und Server laeuft; beide gespeicherten Werte muessen danach einmal
-  neu berechnet werden. Auf dem Server heisst das, im laufenden Datenbestand
-  `sync_meta.checksum` zurueckzusetzen oder beim Oeffnen versioniert neu zu
-  rechnen.
-- Erst wenn beides stimmt, lohnt es, die Meldung auch im Release-Build zu
-  zeigen. Vorher waere sie dauerhaft falsch.
-- Pruefung wie damals notiert: `thread-api/recompute-checksum-diagnostics`
-  (liefert seit dem Sync gespeichert, neu berechnet und remote getrennt)
-  gegen `GET /sync/<graph-id>/checksum/diagnostics`, plus
-  `select value from sync_meta where key='checksum'` in
-  `data/graphs/<graph-id>/db.sqlite`.
+## Was bleibt
+
+- **Pruefung am echten Graphen.** Nach dem Update auf Server und Geraeten:
+  `thread-api/recompute-checksum-diagnostics` (liefert gespeichert, neu
+  berechnet und remote getrennt) gegen
+  `GET /sync/<graph-id>/checksum/diagnostics`, dazu
+  `select key, value from sync_meta` in `data/graphs/<graph-id>/db.sqlite`
+  (`checksum-version` muss 2 sein).
+- **Eine bekannte Restabweichung.** Das Leeren des Papierkorbs schreibt auf
+  dem Client auch den Titel eines lebenden Blocks um, der auf etwas im
+  Papierkorb verwies (aus dem Verweis wird Text), und synchronisiert das
+  nicht. Das ist ein echter Unterschied im Inhalt, kein Formelproblem;
+  Client und Server weichen bei so einem Block ab, bis er bearbeitet wird.
+  Beheben liesse es sich, indem diese Umschreibungen synchronisiert werden.
+  Ob das am echten Graphen vorkommt, zeigt die Diagnose (die abweichenden
+  Bloecke stehen dort einzeln).
+- **Meldung im Release-Build.** Ein Unterschied wird weiter nur in
+  Dev-/Test-Builds geloggt (`worker/sync/handle_message.cljs`,
+  `dev-or-test?`). Das lohnt sich erst zu aendern, wenn die Pruefung am
+  echten Graphen Gleichstand zeigt; vorher waere die Meldung dauerhaft falsch.
+- Ob in der Fortschreibung des Servers darueber hinaus ein Fehler steckt
+  (Upstream fuehrt einen ungeklaerten Fall in `docs/sync/failed-cases.md`),
+  zeigt sich erst, wenn die Werte nach dem Update wieder auseinanderlaufen.
