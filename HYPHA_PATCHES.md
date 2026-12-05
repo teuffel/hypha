@@ -2112,11 +2112,9 @@ during weekly upstream-sync, the detection grep is the first thing run; the
   recomputed once: on the server when the graph's conn opens and before an
   incremental update, on the client at graph open. The first open of each
   graph after the update therefore runs one full recompute.
-- **Not covered**: emptying the recycle bin also rewrites, on that client
-  only, the title of a live block that referenced something in the bin (the
-  reference becomes text). That is a difference in live content, not in
-  the formula; client and server differ on such a block until it is edited.
-  Syncing these rewrites would remove it and is not done here.
+- **Companion**: Patch #29. Emptying the recycle bin used to rewrite, on
+  that client only, the title of a live block that referred to something
+  in the bin. That was a difference in live content, not in the formula.
 - **Additive alternatives considered**:
   - Hash the `large-title-object` instead of the title: the uploading
     client never gets that datom.
@@ -2138,7 +2136,7 @@ during weekly upstream-sync, the detection grep is the first thing run; the
     `storage.cljs` 2, `worker/handler/sync.cljs` 1, `worker/sync.cljs` 1,
     `client_op.cljs` 2, `upload.cljs` 1; `rg -c 'recycled-eid\?'
     deps/db-sync/src/logseq/db_sync/checksum.cljs` ⇒ `10`.
-  - Regression guards: `logseq.db-sync.checksum-hypha-test` (16 tests:
+  - Regression guards: `logseq.db-sync.checksum-hypha-test` (17 tests:
     recycle, empty the bin and restore through the real outliner functions
     with incremental = recompute after every transaction; large titles;
     formula version on the server),
@@ -2152,6 +2150,66 @@ during weekly upstream-sync, the detection grep is the first thing run; the
     `select key, value from sync_meta` in `data/graphs/<graph-id>/db.sqlite`.
 - **On break**: re-anchor. Any change to what is hashed needs a new
   `checksum-version`.
+
+---
+
+## Patch #29 — The recycle gc keeps what live blocks still refer to
+
+- **ID**: HYPHA-PATCH-029
+- **Introduced**: Review follow-up, 2026-12
+- **Files**:
+  - `deps/outliner/src/logseq/outliner/recycle.cljs` (`gc-tx-data`,
+    `referenced-from-outside-the-bin?`)
+- **Patch form**:
+  ```clojure
+  ;; gc-tx-data: an expired root is removed only when nothing outside the
+  ;; recycle bin refers into its tree
+  (keep (fn [entity]
+          (let [ids …the root's page tree or block subtree…]
+            (when-not (referenced-from-outside-the-bin? db ids)
+              ids))))
+  ```
+- **Line count**: about +20.
+- **Rationale**: The gc runs on each client on its own after 30 days and
+  is not synced (`:persist-op? false`). Its cleanup turns a reference to a
+  removed block into the block's text, in the title of the referring
+  block. For a live block that is a change of live content on this client
+  only: the server, and every client that has not run its own gc yet, keep
+  the reference. Reproduced: delete a page while a block elsewhere refers
+  to one of its blocks (deleting a page rewrites links to the page itself
+  at once, synced, but not references to its blocks); after the gc the
+  client read "see quoted text here", the server "see [[uuid]] here", and
+  the checksums differed (Patch #28).
+
+  A root that is still referred to from outside the bin now stays in the
+  bin, whole, until the reference is gone. The reference keeps working, as
+  it did during the 30 days. Deleting the root permanently by hand is a
+  synced operation and unchanged. A reference from inside the bin keeps
+  nothing.
+
+  A client that emptied such a root before this patch already holds the
+  rewritten title; it agrees with the server again once that block is
+  edited (or the graph is downloaded anew).
+- **Additive alternatives considered**:
+  - Sync the title rewrites of the gc: the gc also runs at graph open,
+    before the sync listener is attached, and a client with a wrong clock
+    would rewrite for everyone.
+  - Rewrite references to a page's blocks when the page is deleted, as
+    upstream does for links to the page: loses them on restore, and does
+    not cover cut selections with assets, which are recycled so that
+    references survive.
+  - Hash titles as the gc would rewrite them: hides a real difference and
+    depends on the gc's replacement order.
+- **Break signal — structural**: `gc-tx-data` is restructured.
+- **Break signal — semantic**: upstream syncs the gc, or stops rewriting
+  titles in its cleanup → drop.
+- **Detection**:
+  - Structural, automatic: `rg -c 'referenced-from-outside-the-bin\?'
+    deps/outliner/src/logseq/outliner/recycle.cljs` ⇒ `2`.
+  - Regression guards: `logseq.outliner.recycle-hypha-test` (3 tests),
+    `live-reference-into-the-bin-reads-the-same-on-client-and-server-test`
+    (`logseq.db-sync.checksum-hypha-test`).
+- **On break**: re-anchor.
 
 ---
 

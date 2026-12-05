@@ -130,6 +130,8 @@ check "patch-28e: client recomputes a checksum of another formula" "rg -c 'HYPHA
 check "patch-28f: client stores the formula version" "rg -c 'HYPHA-PATCH-028' src/main/frontend/worker/sync/client_op.cljs" "2"
 check "patch-28g: snapshot upload names the formula version" "rg -c 'HYPHA-PATCH-028' src/main/frontend/worker/sync/upload.cljs" "1"
 
+check "patch-29: recycle gc keeps what live blocks refer to" "rg -c 'referenced-from-outside-the-bin\?' deps/outliner/src/logseq/outliner/recycle.cljs" "2"
+
 # Future patches: add new check() lines here, parallel to HYPHA_PATCHES.md.
 
 exit $exit_code

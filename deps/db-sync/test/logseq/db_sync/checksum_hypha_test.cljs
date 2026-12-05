@@ -14,6 +14,7 @@
             [logseq.db-sync.worker.handler.sync :as sync-handler]
             [logseq.db.frontend.schema :as db-schema]
             [logseq.db.test.helper :as db-test]
+            [logseq.outliner.page :as outliner-page]
             [logseq.outliner.recycle :as recycle]
             [promesa.core :as p]))
 
@@ -174,6 +175,30 @@
           (is (= recycled @*checksum) "emptying the bin changes nothing")
           (is (= (checksum/recompute-checksum server-db)
                  (checksum/recompute-checksum client-db))))))))
+
+;; HYPHA-PATCH-029. Emptying the bin used to rewrite, on that client only, the
+;; title of a live block that referred to something in it.
+(deftest live-reference-into-the-bin-reads-the-same-on-client-and-server-test
+  (let [conn (recycle-conn)
+        gone (ldb/get-page @conn "gone")
+        quoted (db-test/find-block-by-content @conn "gone block")
+        quoting (db-test/find-block-by-content @conn "kept block")
+        _ (ldb/transact! conn [{:db/id (:db/id quoting)
+                                :block/title (str "see [[" (:block/uuid quoted) "]] here")
+                                :block/refs [(:db/id quoted)]}]
+                         {:outliner-op :save-block})
+        *checksum (track-checksum! conn)]
+    (is (true? (outliner-page/delete! conn (:block/uuid gone) {})))
+    (let [server-db @conn
+          recycled @*checksum]
+      (recycle/gc! conn {:now-ms (+ (js/Date.now) month-ms month-ms)})
+      (let [client-db @conn]
+        (is (= (:block/title (d/entity server-db (:db/id quoting)))
+               (:block/title (d/entity client-db (:db/id quoting))))
+            "the client does not turn the reference into text on its own")
+        (is (= recycled @*checksum))
+        (is (= (checksum/recompute-checksum server-db)
+               (checksum/recompute-checksum client-db)))))))
 
 (deftest restored-page-counts-again-test
   (let [conn (recycle-conn)

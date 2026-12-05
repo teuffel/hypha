@@ -309,6 +309,20 @@
       (ldb/transact! conn tx-data {:outliner-op :recycle-delete-permanently})
       true)))
 
+;; HYPHA-PATCH-029: the gc below is not synced. Removing something a live
+;; block still refers to would rewrite that block's title on this client only
+;; (the reference becomes text) and leave the sync server, and every client
+;; that has not run its own gc yet, with the reference. Such a root stays in
+;; the recycle bin until nothing outside the bin refers to it; deleting it
+;; permanently by hand is a synced operation and still works.
+(defn- referenced-from-outside-the-bin?
+  [db ids]
+  (some (fn [id]
+          (some (fn [datom]
+                  (not (ldb/recycled? (d/entity db (:e datom)))))
+                (d/datoms db :avet :block/refs id)))
+        ids))
+
 (defn- gc-tx-data
   [db {:keys [now-ms] :or {now-ms (common-util/time-ms)}}]
   (let [cutoff (- now-ms retention-ms)]
@@ -321,10 +335,14 @@
           db cutoff)
      (map #(d/entity db %))
      (filter recycled?)
-     (mapcat (fn [entity]
-               (if (ldb/page? entity)
-                 (map (fn [id] [:db/retractEntity id]) (page-tree-ids db entity))
-                 (map (fn [node] [:db/retractEntity (:db/id node)]) (block-subtree db entity)))))
+     (keep (fn [entity]
+             (let [ids (if (ldb/page? entity)
+                         (page-tree-ids db entity)
+                         (map :db/id (block-subtree db entity)))]
+               (when-not (referenced-from-outside-the-bin? db ids)
+                 ids))))
+     (mapcat (fn [ids]
+               (map (fn [id] [:db/retractEntity id]) ids)))
      distinct
      seq
      (with-delete-cleanup-tx db))))
