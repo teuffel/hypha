@@ -2,7 +2,8 @@
   "HYPHA: the checksum has to come out the same on client and server although
   they do not hold the same datoms: offloaded titles, and a recycle bin that
   each client empties on its own."
-  (:require [cljs.test :refer [async deftest is testing]]
+  (:require ["better-sqlite3" :as sqlite3]
+            [cljs.test :refer [async deftest is testing]]
             [clojure.string :as string]
             [datascript.core :as d]
             [logseq.common.config :as common-config]
@@ -316,6 +317,45 @@
         (with-redefs [storage/ensure-current-formula-checksum! (fn [_sql _db] (swap! calls inc))]
           (storage/open-conn sql))
         (is (= 1 @calls))))))
+
+(defn- with-sqlite-store
+  "A graph store in a real sqlite database, which keeps the graph when its
+  conn is opened again (the store of test-sql does not)."
+  [f]
+  (let [^js db (new sqlite3 ":memory:" nil)
+        sql #js {:transaction (fn [g] ((.transaction db g)))
+                 :exec (fn [sql-str & args]
+                         (let [^js stmt (.prepare db sql-str)]
+                           (if (string/starts-with? (string/lower-case (string/trim sql-str)) "select")
+                             (.apply (.-all stmt) stmt (to-array args))
+                             (do (.apply (.-run stmt) stmt (to-array args))
+                                 nil))))}]
+    (try
+      (f sql)
+      (finally
+        (.close db)))))
+
+(deftest reopened-graph-replaces-the-checksum-of-another-formula-test
+  (with-sqlite-store
+    (fn [sql]
+      (storage/init-schema! sql)
+      (let [conn (storage/open-conn sql)
+            _ (d/transact! conn [{:db/id -1
+                                  :block/uuid (random-uuid)
+                                  :block/name "page"
+                                  :block/title "Page"}
+                                 {:block/uuid (random-uuid)
+                                  :block/title (apply str (repeat 5000 "x"))
+                                  :block/parent -1
+                                  :block/page -1}])
+            expected (checksum/recompute-checksum @conn)]
+        (testing "as an update finds a graph: a checksum, no version"
+          (forget-formula-version! sql)
+          (is (= old-formula-checksum (storage/get-checksum sql))))
+        (let [reopened (storage/open-conn sql)]
+          (is (= 2 (count (d/datoms @reopened :avet :block/uuid))) "the graph is still there")
+          (is (= expected (storage/get-checksum sql)))
+          (is (= (str checksum/checksum-version) (storage/get-meta sql :checksum-version))))))))
 
 (deftest checksum-of-another-formula-is-not-carried-on-by-a-transaction-test
   (let [{:keys [sql conn]} (sql-with-a-block)]

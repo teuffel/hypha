@@ -482,7 +482,7 @@ steht unten, was bleibt.
 Durchgesehen: die Commits des Tages, das Image `v0.2.2.0`, `hypha-server`
 und die beiden offenen Punkte "Verbinden" und Sync-Checksumme.
 `hypha-server`-Tests (112), `bb dev:lint-and-test` und die Tests von
-`deps/db-sync` (275) sind im Dev-Container gruen, die Playwright-Suite von
+`deps/db-sync` (276) sind im Dev-Container gruen, die Playwright-Suite von
 `hypha-server` (19) auf dem Host. Am gebauten Image geprueft: Groesse, Start als Benutzer `node` mit
 root-eigenen App-Dateien, Login, Graphliste, REST-API, Token ueber einen
 Neustart hinweg, und der "Verbinden"-Ablauf im Browser (siehe unten).
@@ -571,7 +571,9 @@ Pruefung am echten Graphen.
 Getestet: Loeschen, Leeren des Papierkorbs und Wiederherstellen mit den
 echten Outliner-Funktionen, nach jeder Transaktion "fortgeschrieben =
 neu berechnet", Serverstand (behaelt alles) gegen Clientstand (geleert);
-`deps/db-sync` 275 Tests, Sync-Tests des Clients 256, alle gruen. Mit
+das erneute Oeffnen eines Graphen mit altem Wert in einer echten
+SQLite-Datenbank;
+`deps/db-sync` 276 Tests, Sync-Tests des Clients 256, alle gruen. Mit
 abgeschalteten Regeln schlagen die neuen Tests fehl.
 
 ## Was bleibt

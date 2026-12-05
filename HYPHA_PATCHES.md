@@ -2138,7 +2138,7 @@ during weekly upstream-sync, the detection grep is the first thing run; the
     `storage.cljs` 2, `worker/handler/sync.cljs` 1, `worker/sync.cljs` 1,
     `client_op.cljs` 2, `upload.cljs` 1; `rg -c 'recycled-eid\?'
     deps/db-sync/src/logseq/db_sync/checksum.cljs` ⇒ `10`.
-  - Regression guards: `logseq.db-sync.checksum-hypha-test` (15 tests:
+  - Regression guards: `logseq.db-sync.checksum-hypha-test` (16 tests:
     recycle, empty the bin and restore through the real outliner functions
     with incremental = recompute after every transaction; large titles;
     formula version on the server),
