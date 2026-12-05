@@ -1,7 +1,50 @@
 (ns logseq.db-sync.checksum
+  "Checksum of a graph's synced blocks, compared between client and server.
+
+  HYPHA-PATCH-028: client and server do not hold the same datoms for every
+  block, and the checksum only says something when it ignores those
+  differences:
+
+  - A title above `large-title-byte-limit` is offloaded on upload. The
+    server keeps an empty title, clients keep (or rehydrate) the full text.
+    Such a title counts as empty on both sides.
+  - The recycle bin is emptied on each client on its own, without a synced
+    transaction, while the server keeps everything. What is in the recycle
+    bin does not count on either side; see `recycled-eid?`.
+
+  `checksum-version` names the formula. A stored checksum of another version
+  has to be recomputed."
   (:require [clojure.set :as set]
             [datascript.core :as d]
             [logseq.db :as ldb]))
+
+(def checksum-version
+  "Version of the formula. 1 (never stored) hashed large titles in full and
+  counted the recycle bin."
+  2)
+
+(def large-title-byte-limit
+  "UTF-8 bytes above which a title is offloaded on upload. Has to equal
+  frontend.worker.sync.large-title/large-title-byte-limit; a test compares
+  them."
+  4096)
+
+(defonce ^:private text-encoder (js/TextEncoder.))
+
+(defn large-title?
+  [value]
+  (and (string? value)
+       (let [n (.-length value)]
+         (cond
+           ;; A UTF-16 code unit takes 1 to 3 bytes in UTF-8, so most titles
+           ;; are decided by their length.
+           (> n large-title-byte-limit) true
+           (<= (* 3 n) large-title-byte-limit) false
+           :else (> (.-length (.encode text-encoder value)) large-title-byte-limit)))))
+
+(defn- checksum-title
+  [value]
+  (if (large-title? value) "" value))
 
 (def ^:private fnv-offset 2166136261)
 (def ^:private djb-offset 5381)
@@ -118,6 +161,7 @@
   (case attr
     :block/parent (get-block-uuid db value)
     :block/page (get-block-uuid db value)
+    :block/title (checksum-title value)
     value))
 
 (defn- entity-values
@@ -130,7 +174,7 @@
                   (case attr
                     :block/uuid (assoc acc :block/uuid (:v datom))
                     :block/order (assoc acc :block/order (:v datom))
-                    :block/title (assoc acc :block/title (:v datom))
+                    :block/title (assoc acc :block/title (checksum-title (:v datom)))
                     :block/name (assoc acc :block/name (:v datom))
                     :block/parent (assoc acc :block/parent (get-block-uuid db (:v datom)))
                     :block/page (assoc acc :block/page (get-block-uuid db (:v datom)))
@@ -151,12 +195,66 @@
         (.set page-tag-eids-cache db eids)
         eids)))
 
+(def ^:private recycle-link-attrs
+  "What an entity hangs on. A view is a block on the views page that points
+  at its page or block with :logseq.property/view-for; emptying the recycle
+  bin deletes it together with its target."
+  [:block/parent :block/page :logseq.property/view-for])
+
+(defonce ^:private recycle-state-cache (js/WeakMap.))
+
+(defn- recycle-state
+  "Per db value: the entities that carry :logseq.property/deleted-at (the
+  roots in the recycle bin) and a memo of recycled-eid? answers."
+  [db]
+  (or (.get recycle-state-cache db)
+      (let [state {:roots (into #{} (map :e) (d/datoms db :aevt :logseq.property/deleted-at))
+                   :memo (volatile! {})}]
+        (.set recycle-state-cache db state)
+        state)))
+
+(defn- recycled-eid?*
+  [db roots memo cut? visiting eid]
+  (cond
+    (contains? roots eid) true
+    ;; A cycle in the links: cut it, and do not remember answers that
+    ;; depend on where it was cut.
+    (contains? visiting eid) (do (vreset! cut? true) false)
+    :else
+    (if-some [cached (find @memo eid)]
+      (val cached)
+      (let [visiting (conj visiting eid)
+            result (boolean
+                    (some (fn [attr]
+                            (let [target (:v (first (d/datoms db :eavt eid attr)))]
+                              (and (integer? target)
+                                   (recycled-eid?* db roots memo cut? visiting target))))
+                          recycle-link-attrs))]
+        (when (or result (not @cut?))
+          (vswap! memo assoc eid result))
+        result))))
+
+(defn- recycled-eid?
+  "True when the entity is in the recycle bin: it carries
+  :logseq.property/deleted-at, or what it hangs on does. A recycled block
+  takes its subtree along (through :block/parent), a recycled page its
+  blocks (:block/page) and child pages, and both their views.
+
+  Only the root carries deleted-at, so this follows the links upwards. A db
+  with an empty recycle bin answers without looking at the entity."
+  [db eid]
+  (let [{:keys [roots memo]} (recycle-state db)]
+    (if (empty? roots)
+      false
+      (recycled-eid?* db roots memo (volatile! false) #{} eid))))
+
 (defn- checksum-eligible-entity?
   "A non-built-in entity with a uuid that is a page (ldb/page?) or has
-  :block/page or :block/name. Read from datoms rather than through an
-  entity: an entity lookup of an absent property key such as
-  :logseq.property/built-in? also looks up the property's default value,
-  which made this check most of the time of a full recompute."
+  :block/page or :block/name, and is not in the recycle bin. Read from
+  datoms rather than through an entity: an entity lookup of an absent
+  property key such as :logseq.property/built-in? also looks up the
+  property's default value, which made this check most of the time of a
+  full recompute."
   ([db eid]
    (checksum-eligible-entity? db (page-tag-eids db) eid))
   ([db tag-eids eid]
@@ -165,7 +263,8 @@
         (or (boolean (some #(contains? tag-eids (:v %))
                            (d/datoms db :eavt eid :block/tags)))
             (some? (first (d/datoms db :eavt eid :block/page)))
-            (some? (first (d/datoms db :eavt eid :block/name)))))))
+            (some? (first (d/datoms db :eavt eid :block/name))))
+        (not (recycled-eid? db eid)))))
 
 (defn- entity-checksum-tuples
   [db eid e2ee?]
@@ -283,6 +382,47 @@
                          (referrer-eids-by-target db-after target-eid))))
        set))
 
+(defn- recycle-dependent-eids
+  "Everything that hangs on target-eids in db, at any depth, through the
+  links recycled-eid? follows. Views are found by walking all
+  :logseq.property/view-for datoms: there are few, and the attribute need
+  not be in the value index."
+  [db target-eids]
+  (loop [pending (set target-eids)
+         seen #{}]
+    (if (empty? pending)
+      seen
+      (let [dependents (-> (into #{} (mapcat #(referrer-eids-by-target db %)) pending)
+                           (into (keep (fn [datom]
+                                         (when (contains? pending (:v datom))
+                                           (:e datom))))
+                                 (d/datoms db :aevt :logseq.property/view-for)))
+            new (set/difference dependents seen)]
+        (recur new (into seen new))))))
+
+(defn- recycle-changed-dependent-eids
+  "The entities whose place in or out of the recycle bin changes with this
+  transaction although it does not touch them: a recycled or restored page
+  takes its blocks along, a block its subtree, both their views. Empty for
+  the usual transaction, and decided without a lookup while both recycle
+  bins are empty."
+  [db-before db-after tx-data]
+  (if (and (empty? (:roots (recycle-state db-before)))
+           (empty? (:roots (recycle-state db-after))))
+    #{}
+    (let [touched (reduce (fn [eids tx-item]
+                            (into eids (tx-item-eids db-before db-after tx-item)))
+                          #{}
+                          tx-data)
+          changed (into #{}
+                        (filter #(not= (recycled-eid? db-before %)
+                                       (recycled-eid? db-after %)))
+                        touched)]
+      (if (empty? changed)
+        #{}
+        (set/union (recycle-dependent-eids db-before changed)
+                   (recycle-dependent-eids db-after changed))))))
+
 (defn- eids-by-block-uuid
   [db block-uuid]
   (->> (d/datoms db :avet :block/uuid block-uuid)
@@ -329,7 +469,8 @@
   ;; These derived attributes affect neither checksum tuples nor entity eligibility.
   ;; Import finalization can write them for every block in the graph.
   (let [tx-data (remove #(contains? #{:block/tx-id :block/refs} (tx-item-attr %)) tx-data)
-        base-eids (touched-base-eids db-before db-after tx-data)]
+        base-eids (set/union (touched-base-eids db-before db-after tx-data)
+                             (recycle-changed-dependent-eids db-before db-after tx-data))]
     (if (empty? base-eids)
       {:removed {}
        :added {}}

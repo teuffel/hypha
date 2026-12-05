@@ -6,6 +6,7 @@
             [frontend.worker.state :as worker-state]
             [goog.object :as gobj]
             [lambdaisland.glogi :as log]
+            [logseq.db-sync.checksum :as sync-checksum]
             [logseq.db.sqlite.util :as sqlite-util]
             [malli.core :as ma]
             [malli.transform :as mt]))
@@ -326,7 +327,9 @@
   (let [store (sqlite-store-or-throw repo)]
     (assert (some? store) repo)
     (sqlite-set-meta! store :db-sync/checksum checksum)
-    (sqlite-set-meta! store :db-sync/checksum-covered-tx covered-tx)))
+    (sqlite-set-meta! store :db-sync/checksum-covered-tx covered-tx)
+    ;; HYPHA-PATCH-028: every checksum stored here is made by the current formula.
+    (sqlite-set-meta! store :db-sync/checksum-version sync-checksum/checksum-version)))
 
 (defn get-pending-local-tx-count
   [repo]
@@ -368,6 +371,15 @@
   (let [store (sqlite-store-or-throw repo)]
     (assert (some? store) repo)
     (some-> (sqlite-get-meta store :db-sync/checksum-covered-tx)
+            (js/parseInt 10))))
+
+(defn get-local-checksum-version
+  "HYPHA-PATCH-028: the version of the formula (logseq.db-sync.checksum/checksum-version)
+  that made the stored checksum, nil when it predates versions."
+  [repo]
+  (let [store (sqlite-store-or-throw repo)]
+    (assert (some? store) repo)
+    (some-> (sqlite-get-meta store :db-sync/checksum-version)
             (js/parseInt 10))))
 
 (defn rtc-db-graph?

@@ -122,6 +122,14 @@ check "patch-26b: client pulls the next page" "rg -c 'HYPHA-PATCH-026' src/main/
 
 check "patch-27: sync starts only for a graph bound to the remote of its name" "rg -c 'HYPHA-PATCH-027' src/main/frontend/handler/db_based/sync.cljs" "2"
 
+check "patch-28a: checksum formula (large titles, recycle bin)" "rg -c 'HYPHA-PATCH-028' deps/db-sync/src/logseq/db_sync/checksum.cljs" "1"
+check "patch-28b: recycle bin is out of the checksum" "rg -c 'recycled-eid\?' deps/db-sync/src/logseq/db_sync/checksum.cljs" "10"
+check "patch-28c: server stores the formula version" "rg -c 'HYPHA-PATCH-028' deps/db-sync/src/logseq/db_sync/storage.cljs" "2"
+check "patch-28d: snapshot upload reads the formula version" "rg -c 'HYPHA-PATCH-028' deps/db-sync/src/logseq/db_sync/worker/handler/sync.cljs" "1"
+check "patch-28e: client recomputes a checksum of another formula" "rg -c 'HYPHA-PATCH-028' src/main/frontend/worker/sync.cljs" "1"
+check "patch-28f: client stores the formula version" "rg -c 'HYPHA-PATCH-028' src/main/frontend/worker/sync/client_op.cljs" "2"
+check "patch-28g: snapshot upload names the formula version" "rg -c 'HYPHA-PATCH-028' src/main/frontend/worker/sync/upload.cljs" "1"
+
 # Future patches: add new check() lines here, parallel to HYPHA_PATCHES.md.
 
 exit $exit_code

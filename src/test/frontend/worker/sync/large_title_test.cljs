@@ -3,6 +3,7 @@
             [datascript.core :as d]
             [datascript.db :as ddb]
             [frontend.worker.sync.large-title :as sync-large-title]
+            [logseq.db-sync.checksum :as sync-checksum]
             [logseq.db.frontend.schema :as db-schema]))
 
 (def ^:private large-title-obj {:asset-uuid "asset-1" :asset-type "txt"})
@@ -32,3 +33,15 @@
         (is (= [["repo" {:tx-data [[:db/add 100 sync-large-title/large-title-object-attr large-title-obj]]
                          :graph-id "graph-1"}]]
                @calls))))))
+
+
+;; HYPHA: the checksum counts an offloaded title as empty on both sides, so it
+;; has to call exactly those titles large that the upload offloads.
+(deftest checksum-and-offload-agree-on-what-a-large-title-is-test
+  (is (= sync-large-title/large-title-byte-limit sync-checksum/large-title-byte-limit))
+  (doseq [n [0 1 1365 1366 2048 4095 4096 4097 5000]
+          ch ["a" "é" "€" "😀"]]
+    (let [title (apply str (repeat n ch))]
+      (is (= (boolean (sync-large-title/large-title? title))
+             (sync-checksum/large-title? title))
+          (str n " x " ch)))))

@@ -160,7 +160,10 @@
        "&finished="
        (if finished? "true" "false")
        (when finished?
-         (str "&checksum=" (js/encodeURIComponent checksum)))))
+         ;; HYPHA-PATCH-028: name the formula, so the server knows it can keep the
+         ;; checksum as its own.
+         (str "&checksum=" (js/encodeURIComponent checksum)
+              "&checksum-version=" sync-checksum/checksum-version))))
 
 (defn- <upload-snapshot-rows-batches!
   [rows-batches {:keys [base graph-id first-batch? finished? checksum auth-fetch-f]}]

@@ -3082,6 +3082,31 @@
           (db-sync/reconcile-local-checksum! test-repo conn)
           (is (= "stale" (client-op/get-local-checksum test-repo))))))))
 
+;; HYPHA: the checksum formula has a version; a value of another version is
+;; recomputed once, even when it covers the current commit.
+(deftest local-checksum-of-another-formula-is-recomputed-on-reopen-test
+  (let [{:keys [conn client-ops-conn]} (mark-graph-remote! (setup-parent-child))
+        stored "0123456789abcdef"]
+    (with-datascript-conns conn client-ops-conn
+      (fn []
+        (client-op/update-local-checksum test-repo stored (:max-tx @conn))
+        (testing "stored by the current formula: untouched"
+          (db-sync/reconcile-local-checksum! test-repo conn)
+          (is (= stored (client-op/get-local-checksum test-repo))))
+        (testing "stored before the formula had a version: recomputed"
+          (with-redefs [client-op/get-local-checksum-version (constantly nil)]
+            (db-sync/reconcile-local-checksum! test-repo conn))
+          (is (= (sync-checksum/recompute-checksum @conn)
+                 (client-op/get-local-checksum test-repo)))
+          (is (= sync-checksum/checksum-version
+                 (client-op/get-local-checksum-version test-repo))))
+        (testing "stored by an older formula: recomputed"
+          (client-op/update-local-checksum test-repo stored (:max-tx @conn))
+          (with-redefs [client-op/get-local-checksum-version (constantly (dec sync-checksum/checksum-version))]
+            (db-sync/reconcile-local-checksum! test-repo conn))
+          (is (= (sync-checksum/recompute-checksum @conn)
+                 (client-op/get-local-checksum test-repo))))))))
+
 (defrecord ^:private InMemoryStorage [*disk]
   ds-storage/IStorage
   (-store [_ addr+data-seq _delete-addrs]

@@ -5,6 +5,7 @@
             [frontend.worker.sync.temp-sqlite :as sync-temp-sqlite]
             [frontend.worker.sync.util :as sync-util]
             [frontend.worker.sync.upload :as sync-upload]
+            [logseq.db-sync.checksum :as sync-checksum]
             [logseq.db.frontend.schema :as db-schema]
             [promesa.core :as p]
             [clojure.string :as string]))
@@ -289,3 +290,13 @@
                (p/catch (fn [_error]
                           (is (false? @create-aux-called?))))
                (p/finally done)))))
+
+
+;; HYPHA: the server keeps the snapshot checksum as its own only when it
+;; knows which formula made it.
+(deftest snapshot-upload-names-the-checksum-formula-test
+  (let [url (#'sync-upload/snapshot-upload-url "http://base" "graph-1" false true "0123456789abcdef")]
+    (is (string/includes? url (str "&checksum=0123456789abcdef&checksum-version=" sync-checksum/checksum-version))))
+  (is (not (string/includes? (#'sync-upload/snapshot-upload-url "http://base" "graph-1" true false "0123456789abcdef")
+                             "checksum"))
+      "only the request that finishes the upload carries the checksum"))

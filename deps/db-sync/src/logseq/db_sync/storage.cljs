@@ -114,8 +114,32 @@
 (defn get-checksum [sql]
   (get-meta sql :checksum))
 
+;; HYPHA-PATCH-028: the checksum formula has a version
+;; (logseq.db-sync.checksum/checksum-version), stored next to the checksum.
+;; A stored checksum only counts when its version is the current one: the
+;; incremental update starts from a full recompute otherwise, and opening
+;; the graph replaces it. A checksum stored before versions existed has
+;; none.
+
 (defn set-checksum! [sql checksum]
-  (set-meta! sql :checksum checksum))
+  (set-meta! sql :checksum checksum)
+  (set-meta! sql :checksum-version sync-checksum/checksum-version))
+
+(defn checksum-of-current-formula?
+  [sql]
+  (= (str sync-checksum/checksum-version) (get-meta sql :checksum-version)))
+
+(defn mark-checksum-of-unknown-formula!
+  "For a checksum taken over from a client that did not say which formula
+  made it."
+  [sql]
+  (set-meta! sql :checksum-version ""))
+
+(defn get-current-formula-checksum
+  "The stored checksum, or nil when another version of the formula made it."
+  [sql]
+  (when (checksum-of-current-formula? sql)
+    (get-checksum sql)))
 
 (defn get-t [sql]
   (let [value (get-meta sql :t)]
@@ -267,7 +291,7 @@
             (append-tx! sql new-t tx-str created-at (:outliner-op tx-meta) (:tx-id tx-meta))
             (set-t! sql new-t)
             (when-not (:db-sync/skip-checksum-update? tx-meta)
-              (let [prev-checksum (get-checksum sql)
+              (let [prev-checksum (get-current-formula-checksum sql)
                     checksum (sync-checksum/update-checksum
                               prev-checksum
                               (assoc tx-report :tx-data normalized-data))]
@@ -279,11 +303,26 @@
              (fn [tx-report]
                (append-tx-for-tx-report sql tx-report))))
 
+(defn ensure-current-formula-checksum!
+  "HYPHA-PATCH-028: replaces a checksum stored by another version of the
+  formula with one recomputed from db, once. Without it the graph would keep
+  announcing the old value until its next transaction. A graph without a
+  stored checksum is left alone: its first transaction computes one, and a
+  snapshot upload in progress must not find one."
+  [sql db]
+  (when (and (some? (get-checksum sql))
+             (not (checksum-of-current-formula? sql)))
+    (with-sql-transaction!
+      sql
+      (fn []
+        (set-checksum! sql (sync-checksum/recompute-checksum db))))))
+
 (defn open-conn
   [sql]
   (init-schema! sql)
   (let [storage (new-sqlite-storage sql)
         schema db-schema/schema
         conn (common-sqlite/get-storage-conn storage schema)]
+    (ensure-current-formula-checksum! sql @conn)
     (listen-db-updates! sql conn)
     conn))

@@ -2055,6 +2055,106 @@ during weekly upstream-sync, the detection grep is the first thing run; the
 
 ---
 
+## Patch #28 — Checksum ignores what client and server hold differently
+
+- **ID**: HYPHA-PATCH-028
+- **Introduced**: Review follow-up, 2026-12
+- **Files**:
+  - `deps/db-sync/src/logseq/db_sync/checksum.cljs` (`checksum-version`,
+    `large-title?`, `recycled-eid?`, `recycle-changed-dependent-eids`)
+  - `deps/db-sync/src/logseq/db_sync/storage.cljs` (formula version next to
+    the checksum, `ensure-current-formula-checksum!` in `open-conn`)
+  - `deps/db-sync/src/logseq/db_sync/worker/handler/sync.cljs`
+    (`checksum-version` parameter of the snapshot upload; large tx path)
+  - `src/main/frontend/worker/sync.cljs` (`reconcile-local-checksum!`)
+  - `src/main/frontend/worker/sync/client_op.cljs` (version next to the
+    stored checksum)
+  - `src/main/frontend/worker/sync/upload.cljs` (`snapshot-upload-url`)
+- **Patch form**:
+  ```clojure
+  ;; checksum.cljs: a title above the offload limit counts as empty
+  :block/title (checksum-title value)
+
+  ;; checksum.cljs: what is in the recycle bin does not count. Only the
+  ;; root carries :logseq.property/deleted-at; the check follows
+  ;; :block/parent, :block/page and :logseq.property/view-for upwards.
+  (and …eligible as upstream… (not (recycled-eid? db eid)))
+
+  ;; checksum.cljs, incremental update: a recycled or restored page takes
+  ;; its blocks along without the transaction touching them
+  base-eids (set/union (touched-base-eids …)
+                       (recycle-changed-dependent-eids db-before db-after tx-data))
+
+  ;; storage.cljs / client_op.cljs: the stored checksum names its formula;
+  ;; another version is recomputed once when the graph opens
+  ```
+- **Line count**: about +150 in `checksum.cljs`, +45 elsewhere.
+- **Rationale**: Client, stored server value and recomputed server value
+  disagreed on the live graph without any data missing, so the checksum
+  could not serve as a warning. Upstream only logs a mismatch in dev builds.
+  Two causes are in the formula:
+
+  1. **Offloaded titles.** The upload replaces a title above 4096 UTF-8
+     bytes with an empty one and stores the text as an asset. The server
+     hashed the empty title, every client the full text. On a snapshot
+     upload the server also took over the client's checksum, so its stored
+     value disagreed with its own data from the start.
+  2. **Recycle bin.** A client empties its recycle bin after 30 days with a
+     transaction that is not synced (`:persist-op? false`), the server keeps
+     everything. `deleted-at` sits only on the recycled root; the emptying
+     also removes the subtree or page tree and the views that point at it.
+
+  Both now count the same on both sides: the large title as empty, the
+  recycle bin not at all, whether it was emptied or not.
+
+  Because the formula changed, a stored checksum names its version
+  (`checksum-version`, 2). A value of another version, or without one, is
+  recomputed once: on the server when the graph's conn opens and before an
+  incremental update, on the client at graph open. The first open of each
+  graph after the update therefore runs one full recompute.
+- **Not covered**: emptying the recycle bin also rewrites, on that client
+  only, the title of a live block that referenced something in the bin (the
+  reference becomes text). That is a difference in live content, not in
+  the formula; client and server differ on such a block until it is edited.
+  Syncing these rewrites would remove it and is not done here.
+- **Additive alternatives considered**:
+  - Hash the `large-title-object` instead of the title: the uploading
+    client never gets that datom.
+  - Sync the emptying of the recycle bin: deletes for all devices, cannot
+    be undone, and several clients would compete.
+  - Exclude only entities with `deleted-at`: misses the subtree, the page's
+    blocks and the views.
+- **Break signal — structural**: `checksum-eligible-entity?`,
+  `net-tuple-delta`, `append-tx-for-tx-report`, `reconcile-local-checksum!`
+  or `snapshot-upload-url` is restructured.
+- **Break signal — semantic**: the offload limit changes
+  (`frontend.worker.sync.large-title/large-title-byte-limit`; a test
+  compares the two); recycling stops marking the root with
+  `:logseq.property/deleted-at` or stops linking through `:block/parent` /
+  `:block/page`; upstream syncs the emptying of the recycle bin or changes
+  the formula itself → drop or bump `checksum-version`.
+- **Detection**:
+  - Structural, automatic: `rg -c 'HYPHA-PATCH-028'` ⇒ `checksum.cljs` 1,
+    `storage.cljs` 2, `worker/handler/sync.cljs` 1, `worker/sync.cljs` 1,
+    `client_op.cljs` 2, `upload.cljs` 1; `rg -c 'recycled-eid\?'
+    deps/db-sync/src/logseq/db_sync/checksum.cljs` ⇒ `10`.
+  - Regression guards: `logseq.db-sync.checksum-hypha-test` (15 tests:
+    recycle, empty the bin and restore through the real outliner functions
+    with incremental = recompute after every transaction; large titles;
+    formula version on the server),
+    `local-checksum-of-another-formula-is-recomputed-on-reopen-test`
+    (`frontend.worker.db-sync-test`),
+    `checksum-and-offload-agree-on-what-a-large-title-is-test`,
+    `snapshot-upload-names-the-checksum-formula-test`,
+    `checksum-version-roundtrip-test`.
+  - Manual, on the live graph: `thread-api/recompute-checksum-diagnostics`
+    on a client against `GET /sync/<graph-id>/checksum/diagnostics`, and
+    `select key, value from sync_meta` in `data/graphs/<graph-id>/db.sqlite`.
+- **On break**: re-anchor. Any change to what is hashed needs a new
+  `checksum-version`.
+
+---
+
 ## Fixes in upstream files without a patch number
 
 Small fixes that live in upstream functions and have no entry above. They

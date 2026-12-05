@@ -2,6 +2,7 @@
   (:require [cljs.test :refer [deftest is testing]]
             [frontend.worker.state :as worker-state]
             [frontend.worker.sync.client-op :as client-op]
+            [logseq.db-sync.checksum :as sync-checksum]
             [logseq.db.common.sqlite :as common-sqlite]
             [logseq.db.sqlite.gc :as sqlite-gc]))
 
@@ -59,6 +60,16 @@
         (client-op/update-local-checksum repo "checksum-1" 41)
         (is (= "checksum-1" (client-op/get-local-checksum repo)))
         (is (= 41 (client-op/get-local-checksum-covered-tx repo)))))))
+
+;; HYPHA: the stored checksum names the formula that made it.
+(deftest checksum-version-roundtrip-test
+  (let [repo "repo-checksum-version"]
+    (with-client-ops-db
+      repo
+      (fn [_db]
+        (is (nil? (client-op/get-local-checksum-version repo)) "nothing stored yet")
+        (client-op/update-local-checksum repo "checksum-1" 41)
+        (is (= sync-checksum/checksum-version (client-op/get-local-checksum-version repo)))))))
 
 (deftest sqlite-asset-ops-coalescing-test
   (let [repo "repo-asset"

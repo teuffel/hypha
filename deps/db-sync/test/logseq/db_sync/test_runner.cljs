@@ -1,5 +1,6 @@
 (ns logseq.db-sync.test-runner
   (:require [cljs.test :as ct]
+            [logseq.db-sync.checksum-hypha-test]
             [logseq.db-sync.checksum-test]
             [logseq.db-sync.common-test]
             [logseq.db-sync.e2ee-semantic-test]

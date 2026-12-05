@@ -107,21 +107,30 @@
   the graph store, so process death between the two writes drops it. The stored
   covered commit is compared with the reopened db's :max-tx; a mismatch means
   commits were missed and the checksum is recomputed. A graph that does not
-  sync keeps no checksum, so nothing is healed on it."
+  sync keeps no checksum, so nothing is healed on it.
+
+  HYPHA-PATCH-028: a checksum made by another version of the formula
+  (logseq.db-sync.checksum/checksum-version) is recomputed as well, once:
+  the incremental update would carry the old formula's value on."
   [repo conn]
   (when (and (worker-state/get-client-ops-conn repo)
              (graph-remote? @conn))
     (let [checksum (client-op/get-local-checksum repo)
           covered-tx (client-op/get-local-checksum-covered-tx repo)
-          current-tx (:max-tx @conn)]
-      (when (and checksum (not= covered-tx current-tx))
+          current-tx (:max-tx @conn)
+          stored-version (client-op/get-local-checksum-version repo)]
+      (when (and checksum
+                 (or (not= covered-tx current-tx)
+                     (not= stored-version sync-checksum/checksum-version)))
         (let [recomputed (sync-checksum/recompute-checksum @conn)]
           (when-not (= checksum recomputed)
             (log/info :db-sync/checksum-healed-on-open {:repo repo
                                                       :stored-checksum checksum
                                                       :recomputed-checksum recomputed
                                                       :covered-tx covered-tx
-                                                      :current-tx current-tx}))
+                                                      :current-tx current-tx
+                                                      :stored-version stored-version
+                                                      :version sync-checksum/checksum-version}))
           (client-op/update-local-checksum repo recomputed current-tx))))))
 
 (defn- broadcast-rtc-state!

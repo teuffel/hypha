@@ -88,7 +88,7 @@ Every patch line is inventoried in [`HYPHA_PATCHES.md`](HYPHA_PATCHES.md)
 with rationale and a structural-break detection grep, so upstream-sync
 merges flag patches that need re-anchoring.
 
-As of 2026-12 the inventory lists **23 patches**,
+As of 2026-12 the inventory lists **24 patches**,
 above the self-imposed soft cap of 20. The cap exists to prompt a
 refactoring of the interception strategy instead of adding more
 touch-points; that refactoring is still open.

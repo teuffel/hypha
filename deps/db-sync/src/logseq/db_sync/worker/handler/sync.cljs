@@ -607,7 +607,7 @@
   (let [db-before @conn
         tx-meta (apply-client-tx-meta db-before request-context {:outliner-op outliner-op :tx-id tx-id})
         sql (when self (.-sql ^js self))
-        prev-checksum (when sql (storage/get-checksum sql))
+        prev-checksum (when sql (storage/get-current-formula-checksum sql))
         logical-tx-data (volatile! [])
         chunk-count (volatile! 0)]
     (log/info :db-sync/apply-large-tx-entry-start
@@ -1006,6 +1006,10 @@
         finished-param (.get (.-searchParams url) "finished")
         finished? (parse-finished-param finished-param)
         checksum-param (.get (.-searchParams url) "checksum")
+        ;; HYPHA-PATCH-028: the formula that made checksum-param. The checksum of a
+        ;; client that does not name the current one is stored as before,
+        ;; but as of unknown formula: opening the graph recomputes it.
+        checksum-version-param (.get (.-searchParams url) "checksum-version")
         req-encoding (.get (.-headers request) "content-encoding")]
     (cond
       (not (seq graph-id))
@@ -1032,7 +1036,9 @@
                        (storage/set-meta! (.-sql self) snapshot-uploading-meta-key false))
                    _ (when finished?
                        (when (seq checksum-param)
-                         (storage/set-initial-checksum! (.-sql self) checksum-param)))
+                         (storage/set-initial-checksum! (.-sql self) checksum-param)
+                         (when-not (= checksum-version-param (str sync-checksum/checksum-version))
+                           (storage/mark-checksum-of-unknown-formula! (.-sql self)))))
                    _ (when finished?
                        (<set-graph-ready-for-use! self graph-id true))]
              (http/json-response :sync/snapshot-upload {:ok true
