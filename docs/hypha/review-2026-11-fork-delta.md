@@ -577,6 +577,12 @@ SQLite-Datenbank;
 `deps/db-sync` 277 Tests, Sync-Tests des Clients 256, alle gruen. Mit
 abgeschalteten Regeln schlagen die neuen Tests fehl.
 
+Am gebauten Image (`8114a57313`) geprueft: im laufenden Adapter einen
+Graphen mit altem Wert ohne Version versehen, Server gestartet, Graph
+geoeffnet; der Wert wurde durch die Neuberechnung ersetzt, Version 2, gleich
+dem vorher fortgeschriebenen Wert. Der Release-Smoke und der Browser-Test
+"Verbinden" (13/13) liefen gegen dasselbe Image gruen.
+
 ## Was bleibt
 
 - **Pruefung am echten Graphen.** Nach dem Update auf Server und Geraeten:
