@@ -23,19 +23,16 @@ const LOGIN_INPUT = `${HYPHA_LOGIN_FORM} input[type="password"]`;
 const LOGIN_SUBMIT = `${HYPHA_LOGIN_FORM} button[type="submit"]`;
 
 test.describe("Hypha headless auth smoke", () => {
-  test("page is cross-origin isolated (sqlite-wasm + OPFS prerequisite)", async ({ page }) => {
-    await page.goto("/");
-    // sqlite-wasm needs SharedArrayBuffer for OPFS writes. Browsers gate it
-    // behind cross-origin isolation, which in turn requires
-    // Cross-Origin-Opener-Policy + Cross-Origin-Embedder-Policy on the
-    // page response. Without these, Logseq's graph persistence + imports
-    // silently fail with "Cannot write DOMException" inside the worker.
-    const isolation = await page.evaluate(() => ({
-      crossOriginIsolated: (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated,
-      sharedArrayBuffer: typeof (globalThis as { SharedArrayBuffer?: unknown }).SharedArrayBuffer,
-    }));
-    expect(isolation.crossOriginIsolated).toBe(true);
-    expect(isolation.sharedArrayBuffer).toBe("function");
+  test("page is not cross-origin isolated (video embeds need that)", async ({ page }) => {
+    // The db-worker stores graphs through sqlite-wasm's OPFS SAH pool, which
+    // works without SharedArrayBuffer. COEP on the page would block every
+    // embed that doesn't send COEP itself (YouTube, Vimeo, ...).
+    const res = await page.goto("/");
+    expect(res?.headers()["cross-origin-embedder-policy"]).toBeUndefined();
+    const isolated = await page.evaluate(
+      () => (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated,
+    );
+    expect(isolated).toBe(false);
   });
 
   test("POST /auth/login returns a well-formed Hypha JWT", async ({ request }) => {

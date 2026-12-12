@@ -95,18 +95,11 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
           },
   });
 
-  // Cross-origin isolation — required for Logseq's sqlite-wasm in the
-  // browser. Without these headers, SharedArrayBuffer is undefined and
-  // OPFS writes fail with "Cannot write DOMException", which breaks
-  // graph persistence + imports.
-  //
-  // COEP=credentialless instead of require-corp keeps cross-origin
-  // resources loadable without their servers needing to advertise CORP —
-  // matters for Logseq's external icon CDNs, image proxies, etc. The
-  // page itself is still cross-origin isolated; SharedArrayBuffer works.
+  // No cross-origin isolation (COOP/COEP): the browser db-worker stores
+  // graphs through sqlite-wasm's OPFS SAH pool, which needs neither
+  // SharedArrayBuffer nor isolation, and COEP blocks every embed that
+  // doesn't send COEP itself (YouTube, Vimeo, ...).
   app.addHook("onSend", async (request, reply) => {
-    reply.header("Cross-Origin-Opener-Policy", "same-origin");
-    reply.header("Cross-Origin-Embedder-Policy", "credentialless");
     // Tokens and captured clips: never let a shared cache in front of us
     // (a blanket caching rule on the outer proxy) store them.
     if (request.url.startsWith("/auth/") || request.url.startsWith("/capture")) {
