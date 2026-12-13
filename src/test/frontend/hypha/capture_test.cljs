@@ -268,9 +268,9 @@
           (is (false? settled-before-insert?)
               "the event deferred resolving is not the insert finishing")
           (is (= {:block/uuid "b1"} resolved))
-          (is (= [[:editor/quick-capture {:title "First" :append true}]
-                  [:editor/quick-capture {:title "Second" :append true}]
-                  [:editor/quick-capture {:title "Third" :append true}]]
+          (is (= [[:editor/quick-capture {:title "First" :append true :page "TODAY"}]
+                  [:editor/quick-capture {:title "Second" :append true :page "TODAY"}]
+                  [:editor/quick-capture {:title "Third" :append true :page "TODAY"}]]
                  @published)
               "a capture never goes into the block being edited")
           (is (= "insert failed" failed)

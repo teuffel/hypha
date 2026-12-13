@@ -53,13 +53,13 @@ query params.
 
 On boot Hypha reads those params, removes them from the URL (so a reload
 cannot capture twice), waits for your graph to finish loading, and then
-hands them to Logseq's built-in quick capture. Formatting and target page
-therefore follow the stock config in your graph:
+hands them to Logseq's built-in quick capture. A capture always goes to
+today's journal, whichever page is open. Formatting follows the stock
+config in your graph:
 
 ```clojure
 :quick-capture-templates {:text "**{time}** [[quick capture]]: {text} {url}"}
-:quick-capture-options   {:insert-today?  true
-                          :redirect-page? false}
+:quick-capture-options   {:redirect-page? false}
 ```
 
 The capture is parked in the browser's localStorage until its block is

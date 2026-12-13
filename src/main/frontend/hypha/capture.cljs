@@ -240,9 +240,11 @@
   Quick capture also resolves on paths that insert nothing (no journal
   title, a missing or recycled target page), so the result is checked.
   `:append` keeps it from typing the capture into a block the user happens
-  to be editing: a capture always becomes its own block."
+  to be editing: a capture always becomes its own block. `:page \"TODAY\"`
+  files it in today's journal; without it quick capture picks the page
+  that happens to be open."
   [args]
-  (p/let [insert-promise (state/pub-event! [:editor/quick-capture (clj->js (assoc args :append true))])
+  (p/let [insert-promise (state/pub-event! [:editor/quick-capture (clj->js (assoc args :append true :page "TODAY"))])
           block insert-promise]
     (if (:block/uuid block)
       block
