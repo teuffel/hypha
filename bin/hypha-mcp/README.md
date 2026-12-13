@@ -112,11 +112,13 @@ saying the change is only in the local replica.
 
 ## Tools
 
-Read: `get_page`, `list_pages`, `search_blocks`, `list_tasks`, `list_tags`,
-`list_properties`, `get_property_history`.
+Read: `get_page`, `list_pages`, `search_blocks`, `search_pages`,
+`search_tags`, `search_properties`, `list_tasks`, `list_tags`,
+`list_properties`, `list_nodes`, `list_assets`, `get_asset`, `query`,
+`get_property_history`.
 Create/update (RTC-synced): `upsert_page`, `upsert_block`, `upsert_blocks`,
 `upsert_task`, `upsert_tag`, `set_block_tags`, `upsert_property`,
-`set_block_properties`, `set_page_parent`, `rename_page`.
+`set_block_properties`, `set_page_parent`, `rename_page`, `upload_asset`.
 Delete (RTC-synced): `remove_block`, `remove_page`, `remove_tag`,
 `remove_property`.
 
@@ -139,10 +141,39 @@ Notes:
   `set_block_properties`, `remove_block`) accept either `id` (the `db/id`
   returned by the read tools) or `uuid`. So you can read a page and edit/delete
   its blocks directly by `id`.
+- `upload_asset` adds a local file (image, PDF, ...) as an asset block under
+  `targetPage` or a block (`targetId`/`targetUuid`). `path` must be absolute.
+  The worker uploads the file in the background; the tool waits up to 60s
+  until the server has it (`:logseq.property.asset/remote-metadata` is set)
+  and returns an error if it does not get there.
+- `get_asset` returns images (png, jpg, gif, webp) as MCP image content and
+  the local path for other files. When the file is not in the replica yet it
+  asks the worker to download it and waits up to 60s until the file's
+  checksum matches.
 - `upsert_blocks` creates a nested block tree in one call, e.g.
   `[{"title":"Obst","children":[{"title":"Äpfel"}]},{"title":"Brot"}]`. Prefer
   it over many `upsert_block` calls for structured/hierarchical content.
+- **Where blocks go:** `upsert_block`, `upsert_blocks` and `upsert_task` take
+  one target: `targetPage`, or a block (`targetId`/`targetUuid`) with `pos`
+  (`first-child`, `last-child`, `sibling`). `upsert_block` with `id`/`uuid`
+  plus a target moves that block. The CLI's `upsert task` creates only on a
+  page, so a task under a block is created as a block and then made a task.
 - Tags/properties must exist before associating them with a block
-  (`upsert_tag` / `upsert_property` first).
+  (`upsert_tag` / `upsert_property` first). `upsert_block` and `upsert_task`
+  set `tags`/`propertiesEdn` in the same call (for tasks as a second CLI call);
+  `upsert_tag` assigns tag properties with `addProperties`/`removeProperties`.
+- `list_nodes` lists nodes with all given tags and/or the given properties;
+  for conditions on property values use `query` (read-only Datascript).
+- `remove_page` recycles by default; `force: true` deletes permanently.
 - `set_block_properties` takes an EDN map keyed by property **name** keywords,
   e.g. `{:mcpnote "hello"}`.
+
+## Tests
+
+```sh
+pnpm test    # node >= 22, from bin/hypha-mcp
+```
+
+The tests start the server against `test/fake-cli.mjs`, which logs the CLI
+calls and answers from per-test rules, and check the calls through a real MCP
+client. They do not touch a graph.

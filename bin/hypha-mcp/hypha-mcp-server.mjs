@@ -18,9 +18,10 @@
 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve, join } from "node:path";
+import { dirname, resolve, join, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -213,6 +214,28 @@ function entitySelector({ id, uuid }) {
   return [];
 }
 
+// Pick the CLI flag for where a new (or moved) block goes: a page or a block.
+// Returns { args } or { error }; args is [] when no target is given.
+function targetSelector({ targetPage, targetId, targetUuid }) {
+  const given = [
+    targetPage ? ["--target-page", targetPage] : null,
+    targetId !== undefined && targetId !== null && String(targetId) !== "" ? ["--target-id", String(targetId)] : null,
+    targetUuid ? ["--target-uuid", targetUuid] : null,
+  ].filter(Boolean);
+  if (given.length > 1) return { error: "provide only one of targetPage, targetId, targetUuid" };
+  return { args: given[0] ?? [] };
+}
+
+const targetInputs = {
+  targetPage: z.string().optional().describe("Target page name"),
+  targetId: z.union([z.number(), z.string()]).optional().describe("Target block db/id"),
+  targetUuid: z.string().optional().describe("Target block uuid"),
+  pos: z
+    .enum(["first-child", "last-child", "sibling"])
+    .optional()
+    .describe("Position relative to a target block (default: last child); sibling needs targetId/targetUuid"),
+};
+
 // Serialize a nested block tree ([{title, children?}]) to the markdown outline
 // the `logseq upsert block --blocks` flag expects, e.g.
 //   - Obst
@@ -288,6 +311,80 @@ server.registerTool(
   },
   async ({ searchTerm }) =>
     mcpText(await runCli(["search", "block", "--content", searchTerm, "--output", "json"])),
+);
+
+for (const [kind, plural, Plural] of [
+  ["page", "pages", "Pages"],
+  ["tag", "tags", "Tags"],
+  ["property", "properties", "Properties"],
+]) {
+  server.registerTool(
+    `search_${plural}`,
+    {
+      title: `Search ${Plural}`,
+      description: `Search the graph for ${plural} whose title contains the search term.`,
+      inputSchema: { searchTerm: z.string().describe("Text to search for") },
+    },
+    async ({ searchTerm }) =>
+      mcpText(await runCli(["search", kind, "--content", searchTerm, "--output", "json"])),
+  );
+}
+
+const listInputs = (fields) => ({
+  limit: z.number().int().optional().describe("Max number of results"),
+  offset: z.number().int().optional().describe("Skip this many results"),
+  sort: z.enum(fields).optional().describe("Sort field"),
+  order: z.enum(["asc", "desc"]).optional().describe("Sort order"),
+});
+
+function pushListOpts(args, { limit, offset, sort, order }) {
+  pushOpt(args, "--limit", limit);
+  pushOpt(args, "--offset", offset);
+  pushOpt(args, "--sort", sort);
+  pushOpt(args, "--order", order);
+}
+
+server.registerTool(
+  "list_nodes",
+  {
+    title: "List Nodes",
+    description:
+      "List pages and blocks that carry all given tags and/or have the given properties set " +
+      "(by name). For filters on property values use query.",
+    inputSchema: {
+      tags: z.array(z.string()).optional().describe("Tag names, e.g. [\"Meeting\"]"),
+      properties: z.array(z.string()).optional().describe("Property names the node must have"),
+      ...listInputs(["id", "title", "type", "page-id", "page-title", "created-at", "updated-at"]),
+    },
+  },
+  async ({ tags, properties, ...list }) => {
+    if (!tags?.length && !properties?.length) return mcpText({ ok: false, text: "list_nodes: provide tags or properties" });
+    const args = ["list", "node", "--output", "json"];
+    if (tags?.length) args.push("--tags", tags.join(","));
+    if (properties?.length) args.push("--properties", properties.join(","));
+    pushListOpts(args, list);
+    return mcpText(await runCli(args));
+  },
+);
+
+server.registerTool(
+  "query",
+  {
+    title: "Query",
+    description:
+      "Run a read-only Datascript query against the graph, e.g. " +
+      "'[:find [(pull ?b [:db/id :block/title]) ...] :in $ ?t :where [?b :block/title ?t]]' " +
+      "with inputsEdn '[\"Home\"]'. Use for filters the other read tools do not cover.",
+    inputSchema: {
+      query: z.string().describe("Datascript query (EDN)"),
+      inputsEdn: z.string().optional().describe("EDN vector of values for the query's :in parameters after $"),
+    },
+  },
+  async ({ query, inputsEdn }) => {
+    const args = ["query", "--query", query, "--output", "json"];
+    pushOpt(args, "--inputs", inputsEdn);
+    return mcpText(await runCli(args));
+  },
 );
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -439,26 +536,38 @@ server.registerTool(
   {
     title: "Upsert Block",
     description:
-      "Create a block on a page (create mode: targetPage) or rewrite an existing block's content " +
-      "(update mode: id or uuid). id is the db/id returned by read tools; uuid also works. RTC-synced.",
+      "Create a block (create mode: content + one target) or change an existing block (update mode: " +
+      "id or uuid). Target is a page (targetPage) or a block (targetId/targetUuid; the new block " +
+      "becomes its child, or its sibling with pos 'sibling'). In update mode a target MOVES the block " +
+      "there; content rewrites it. id is the db/id returned by read tools. tags/propertiesEdn are set " +
+      "in the same step (they must already exist). RTC-synced.",
     inputSchema: {
-      content: z.string().describe("Block content (markdown)"),
-      targetPage: z.string().optional().describe("Target page name (create mode)"),
+      content: z.string().optional().describe("Block content (markdown); required to create"),
+      ...targetInputs,
       id: z.union([z.number(), z.string()]).optional().describe("Existing block db/id (update mode)"),
       uuid: z.string().optional().describe("Existing block uuid (update mode)"),
+      tags: z.array(z.string()).optional().describe("Tag names/uuids to add"),
+      propertiesEdn: z.string().optional().describe("EDN map keyed by property name, e.g. {:mcpnote \"hello\"}"),
     },
   },
-  async ({ content, targetPage, id, uuid }) => {
+  async ({ content, targetPage, targetId, targetUuid, pos, id, uuid, tags, propertiesEdn }) => {
+    const target = targetSelector({ targetPage, targetId, targetUuid });
+    if (target.error) return mcpText({ ok: false, text: `upsert_block: ${target.error}` });
     const sel = entitySelector({ id, uuid });
     if (sel.length) {
-      return mcpText(await runCliWrite(["upsert", "block", ...sel, "--content", content, "--output", "json"]));
+      if (!target.args.length && content === undefined && !tags?.length && !propertiesEdn) {
+        return mcpText({ ok: false, text: "upsert_block: nothing to change (give content, a target, tags or propertiesEdn)" });
+      }
+    } else {
+      if (!target.args.length) return mcpText({ ok: false, text: "upsert_block: provide a target (create) or id/uuid (update)" });
+      if (!content) return mcpText({ ok: false, text: "upsert_block: content is required to create a block" });
     }
-    if (!targetPage) {
-      return mcpText({ ok: false, text: "upsert_block: provide targetPage (create) or id/uuid (update)" });
-    }
-    return mcpText(
-      await runCliWrite(["upsert", "block", "--target-page", targetPage, "--content", content, "--output", "json"]),
-    );
+    const args = ["upsert", "block", ...sel, ...target.args, "--output", "json"];
+    pushOpt(args, "--pos", pos);
+    if (content !== undefined) args.push("--content", content);
+    if (tags?.length) args.push("--update-tags", ednStringVector(tags));
+    pushOpt(args, "--update-properties", propertiesEdn);
+    return mcpText(await runCliWrite(args));
   },
 );
 
@@ -474,19 +583,146 @@ server.registerTool(
   {
     title: "Upsert Blocks (tree)",
     description:
-      "Create multiple blocks at once on a page, including nested children, in a single operation. " +
+      "Create multiple blocks at once, including nested children, in a single operation, on a page " +
+      "(targetPage) or under a block (targetId/targetUuid, with pos). " +
       "Use this for structured content (lists, outlines, hierarchies) instead of many upsert_block calls. RTC-synced. " +
       'Example blocks: [{"title":"Obst","children":[{"title":"Äpfel"},{"title":"Bananen"}]},{"title":"Brot"}]',
     inputSchema: {
-      targetPage: z.string().describe("Target page name"),
+      ...targetInputs,
       blocks: z.array(blockNode).describe("Nested block tree to insert"),
     },
   },
-  async ({ targetPage, blocks }) => {
+  async ({ targetPage, targetId, targetUuid, pos, blocks }) => {
     if (!blocks.length) return mcpText({ ok: false, text: "upsert_blocks: blocks is empty" });
-    return mcpText(
-      await runCliWrite(["upsert", "block", "--target-page", targetPage, "--blocks", markdownBlockTree(blocks), "--output", "json"]),
+    const target = targetSelector({ targetPage, targetId, targetUuid });
+    if (target.error) return mcpText({ ok: false, text: `upsert_blocks: ${target.error}` });
+    if (!target.args.length) return mcpText({ ok: false, text: "upsert_blocks: provide targetPage, targetId or targetUuid" });
+    const args = ["upsert", "block", ...target.args, "--blocks", markdownBlockTree(blocks), "--output", "json"];
+    pushOpt(args, "--pos", pos);
+    return mcpText(await runCliWrite(args));
+  },
+);
+
+// ---- Assets ---------------------------------------------------------------
+
+// The CLI copies the file into the replica's assets dir and creates the asset
+// block; the worker then uploads the file in the background and sets
+// :logseq.property.asset/remote-metadata once the server has it. Wait for that,
+// so the caller knows whether other clients can see the file.
+async function waitForAssetUpload(id, timeoutMs = 60000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const r = await runCliRaw([
+      "query",
+      "--query", `[:find ?m . :where [${Number(id)} :logseq.property.asset/remote-metadata ?m]]`,
+      "--output", "json",
+    ]);
+    if (r.ok && JSON.parse(r.text)?.data?.result != null) return true;
+    await new Promise((res) => setTimeout(res, 1000));
+  }
+  return false;
+}
+
+server.registerTool(
+  "upload_asset",
+  {
+    title: "Upload Asset",
+    description:
+      "Upload a local file (image, PDF, ...) into the graph as an asset block. Give an absolute " +
+      "file path and where to put the block: targetPage (appended to the page) or targetId/targetUuid " +
+      "(block to nest it under). The block's title defaults to the file name. Waits until the file " +
+      "is uploaded to the server, so other clients can show it. Returns the asset block's db/id.",
+    inputSchema: {
+      path: z.string().describe("Absolute path of the local file"),
+      targetPage: z.string().optional().describe("Page name to add the asset to"),
+      targetId: z.union([z.number(), z.string()]).optional().describe("Parent block db/id"),
+      targetUuid: z.string().optional().describe("Parent block uuid"),
+      title: z.string().optional().describe("Asset block title (default: file name)"),
+    },
+  },
+  async ({ path, targetPage, targetId, targetUuid, title }) => {
+    if (!isAbsolute(path)) return mcpText({ ok: false, text: "upload_asset: path must be absolute" });
+    if (!existsSync(path)) return mcpText({ ok: false, text: `upload_asset: file not found: ${path}` });
+    const args = ["upsert", "asset", "--path", path, "--output", "json"];
+    if (targetId !== undefined && targetId !== null && String(targetId) !== "") args.push("--target-id", String(targetId));
+    else if (targetUuid) args.push("--target-uuid", targetUuid);
+    else if (targetPage) args.push("--target-page", targetPage);
+    else return mcpText({ ok: false, text: "upload_asset: provide targetPage, targetId or targetUuid" });
+    pushOpt(args, "--content", title);
+    const result = await runCliWrite(args);
+    if (!result.ok) return mcpText(result);
+    const id = JSON.parse(result.text).data.result[0];
+    if (await waitForAssetUpload(id)) return mcpText({ ok: true, text: JSON.stringify({ id, uploaded: true }) });
+    return mcpText({
+      ok: false,
+      text: `upload_asset: block ${id} created, but the file was not uploaded to the server within 60s; it is only in the local replica so far`,
+    });
+  },
+);
+
+server.registerTool(
+  "list_assets",
+  {
+    title: "List Assets",
+    description: "List asset blocks (uploaded files such as images and PDFs) with type and size.",
+    inputSchema: listInputs(["id", "title", "asset-type", "size", "created-at", "updated-at"]),
+  },
+  async (list) => {
+    const args = ["list", "asset", "--output", "json"];
+    pushListOpts(args, list);
+    return mcpText(await runCli(args));
+  },
+);
+
+const IMAGE_MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+
+const fileSha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const localAssetReady = (path, checksum) => existsSync(path) && fileSha256(path) === checksum;
+
+server.registerTool(
+  "get_asset",
+  {
+    title: "Get Asset",
+    description:
+      "Get an asset's file by id (db/id) or uuid, downloading it from the server when it is not " +
+      "in the local replica yet. Images (png, jpg, gif, webp) are returned as image content; for " +
+      "other files the local path is returned.",
+    inputSchema: {
+      id: z.union([z.number(), z.string()]).optional().describe("Asset block db/id"),
+      uuid: z.string().optional().describe("Asset block uuid"),
+    },
+  },
+  async ({ id, uuid }) => {
+    if (uuid && !UUID_RE.test(uuid)) return mcpText({ ok: false, text: "get_asset: invalid uuid" });
+    const sel = entitySelector({ id, uuid });
+    if (!sel.length) return mcpText({ ok: false, text: "get_asset: provide id or uuid" });
+    const find = "[:find (pull ?e [:block/uuid :logseq.property.asset/type :logseq.property.asset/checksum]) . ";
+    const meta = await runCli(
+      uuid
+        ? ["query", "--query", `${find}:where [?e :block/uuid #uuid "${uuid}"] [?e :logseq.property.asset/checksum]]`, "--output", "json"]
+        : ["query", "--query", `${find}:in $ ?e :where [?e :logseq.property.asset/checksum]]`, "--inputs", `[${Number(id)}]`, "--output", "json"],
     );
+    if (!meta.ok) return mcpText(meta);
+    const asset = JSON.parse(meta.text).data.result;
+    if (!asset) return mcpText({ ok: false, text: `get_asset: asset not found: ${uuid ?? id}` });
+    const type = asset["logseq.property.asset/type"];
+    const checksum = asset["logseq.property.asset/checksum"];
+    const path = join(ROOT, "graphs", GRAPH, "assets", `${asset["block/uuid"]}.${type}`);
+
+    if (!localAssetReady(path, checksum)) {
+      // The download runs in the worker; the file is complete once its checksum matches.
+      const dl = await runCli(["sync", "asset", "download", ...sel, "--output", "json"]);
+      if (!dl.ok) return mcpText(dl);
+      const deadline = Date.now() + 60000;
+      while (!localAssetReady(path, checksum)) {
+        if (Date.now() > deadline) return mcpText({ ok: false, text: "get_asset: download did not finish within 60s" });
+        await new Promise((res) => setTimeout(res, 500));
+      }
+    }
+    const info = { type: "text", text: JSON.stringify({ uuid: asset["block/uuid"], type, path }) };
+    const mimeType = IMAGE_MIME[type];
+    if (!mimeType) return { content: [info] };
+    return { content: [{ type: "image", data: readFileSync(path).toString("base64"), mimeType }, info] };
   },
 );
 
@@ -519,12 +755,15 @@ server.registerTool(
   {
     title: "Upsert Task",
     description:
-      "Create a task on a page (create mode: targetPage + content) or update an existing task " +
-      "(update mode: id or uuid). id is the db/id from read tools. Keep status markers OUT of " +
-      "content; use the status field. RTC-synced.",
+      "Create a task (create mode: content + targetPage, or targetId/targetUuid to put it under a " +
+      "block) or update an existing task (update mode: id or uuid). id is the db/id from read tools. " +
+      "Keep status markers OUT of content; use the status field. tags/propertiesEdn are set on the " +
+      "task right after (they must already exist). RTC-synced.",
     inputSchema: {
       content: z.string().optional().describe("Task content (create mode)"),
-      targetPage: z.string().optional().describe("Target page name (create mode)"),
+      ...targetInputs,
+      tags: z.array(z.string()).optional().describe("Tag names/uuids to add"),
+      propertiesEdn: z.string().optional().describe("EDN map keyed by property name, e.g. {:kunde \"A\"}"),
       id: z.union([z.number(), z.string()]).optional().describe("Existing task db/id (update mode)"),
       uuid: z.string().optional().describe("Existing task block uuid (update mode)"),
       status: z.string().optional().describe("Task status (e.g. todo, doing, done)"),
@@ -533,22 +772,46 @@ server.registerTool(
       deadline: z.string().optional().describe("Deadline date, ISO-8601: YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM], or epoch ms. Ambiguous formats (DD.MM.YYYY, YYYY/MM/DD) are rejected."),
     },
   },
-  async ({ content, targetPage, id, uuid, status, priority, scheduled, deadline }) => {
-    const args = ["upsert", "task", "--output", "json"];
-    const sel = entitySelector({ id, uuid });
-    if (sel.length) {
-      args.push(...sel);
-    } else if (targetPage && content) {
-      pushOpt(args, "--target-page", targetPage);
-      pushOpt(args, "--content", content);
-    } else {
-      return mcpText({ ok: false, text: "upsert_task: provide id/uuid (update) or targetPage+content (create)" });
+  async ({ content, targetPage, targetId, targetUuid, pos, tags, propertiesEdn, id, uuid, status, priority, scheduled, deadline }) => {
+    const target = targetSelector({ targetPage, targetId, targetUuid });
+    if (target.error) return mcpText({ ok: false, text: `upsert_task: ${target.error}` });
+    if (pos && (!target.args.length || targetPage)) {
+      return mcpText({ ok: false, text: "upsert_task: pos needs targetId or targetUuid" });
     }
-    pushOpt(args, "--status", status);
-    pushOpt(args, "--priority", priority);
-    pushOpt(args, "--scheduled", scheduled);
-    pushOpt(args, "--deadline", deadline);
-    return mcpText(await runCliWrite(args));
+    const sel = entitySelector({ id, uuid });
+    if (!sel.length && !(target.args.length && content)) {
+      return mcpText({ ok: false, text: "upsert_task: provide id/uuid (update) or a target + content (create)" });
+    }
+    const tagArgs = [];
+    if (tags?.length) tagArgs.push("--update-tags", ednStringVector(tags));
+    pushOpt(tagArgs, "--update-properties", propertiesEdn);
+    const taskOpts = [];
+    pushOpt(taskOpts, "--status", status);
+    pushOpt(taskOpts, "--priority", priority);
+    pushOpt(taskOpts, "--scheduled", scheduled);
+    pushOpt(taskOpts, "--deadline", deadline);
+
+    if (!sel.length && !targetPage) {
+      // `upsert task` creates only on a page: create the block under the target
+      // block (with its tags/properties), then make it a task.
+      const args = ["upsert", "block", ...target.args, "--content", content, ...tagArgs, "--output", "json"];
+      pushOpt(args, "--pos", pos);
+      const block = await runCliWrite(args);
+      if (!block.ok) return mcpText(block);
+      const blockId = String(JSON.parse(block.text).data.result[0]);
+      const task = await runCliWrite(["upsert", "task", "--id", blockId, ...taskOpts, "--output", "json"]);
+      if (task.ok) return mcpText(task);
+      return mcpText({ ok: false, text: `upsert_task: block ${blockId} created, but making it a task failed:\n${task.text}` });
+    }
+
+    const args = ["upsert", "task", ...(sel.length ? sel : [...target.args, "--content", content]), ...taskOpts, "--output", "json"];
+    const result = await runCliWrite(args);
+    if (!result.ok || !tagArgs.length) return mcpText(result);
+    // `upsert task` has no tag/property options, so set them on the task block.
+    const taskSel = sel.length ? sel : ["--id", String(JSON.parse(result.text).data.result[0])];
+    const tagged = await runCliWrite(["upsert", "block", ...taskSel, ...tagArgs, "--output", "json"]);
+    if (tagged.ok) return mcpText(result);
+    return mcpText({ ok: false, text: `upsert_task: task saved (${result.text}), but setting tags/properties failed:\n${tagged.text}` });
   },
 );
 
@@ -572,15 +835,22 @@ server.registerTool(
   "upsert_tag",
   {
     title: "Upsert Tag",
-    description: "Create a tag (or rename when id given). Tags must exist before associating them with blocks. RTC-synced.",
+    description:
+      "Create a tag (or rename when id given). Tags must exist before associating them with blocks. " +
+      "addProperties/removeProperties set which properties the tag gives its nodes (the properties " +
+      "must exist). RTC-synced.",
     inputSchema: {
       name: z.string().describe("Tag name"),
       id: z.string().optional().describe("Existing tag db/id to rename (update mode)"),
+      addProperties: z.array(z.string()).optional().describe("Property names to add to the tag"),
+      removeProperties: z.array(z.string()).optional().describe("Property names to remove from the tag"),
     },
   },
-  async ({ name, id }) => {
+  async ({ name, id, addProperties, removeProperties }) => {
     const args = ["upsert", "tag", "--name", name, "--output", "json"];
     pushOpt(args, "--id", id);
+    if (addProperties?.length) args.push("--add-properties", ednStringVector(addProperties));
+    if (removeProperties?.length) args.push("--remove-properties", ednStringVector(removeProperties));
     return mcpText(await runCliWrite(args));
   },
 );
@@ -697,11 +967,23 @@ server.registerTool(
   "remove_page",
   {
     title: "Remove Page",
-    description: "Delete a page and all its blocks by name. RTC-synced.",
-    inputSchema: { page: z.string().describe("Page name to delete") },
+    description:
+      "Delete a page and all its blocks by name or id (db/id). It goes to the recycle bin unless " +
+      "force is set, which deletes it permanently. RTC-synced.",
+    inputSchema: {
+      page: z.string().optional().describe("Page name to delete"),
+      id: z.union([z.number(), z.string()]).optional().describe("Page db/id to delete"),
+      force: z.boolean().optional().describe("Delete permanently instead of recycling"),
+    },
   },
-  async ({ page }) =>
-    mcpText(await runCliWrite(["remove", "page", "--page", page, "--output", "json"])),
+  async ({ page, id, force }) => {
+    const hasId = id !== undefined && id !== null && String(id) !== "";
+    const sel = hasId ? ["--id", String(id)] : page ? ["--page", page] : [];
+    if (!sel.length) return mcpText({ ok: false, text: "remove_page: provide page or id" });
+    const args = ["remove", "page", ...sel, "--output", "json"];
+    if (force) args.push("--force");
+    return mcpText(await runCliWrite(args));
+  },
 );
 
 server.registerTool(
