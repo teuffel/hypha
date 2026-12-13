@@ -23,6 +23,7 @@
             [frontend.handler.editor.format :as editor-format]
             [frontend.handler.route :as route-handler]
             [frontend.handler.user :as user-handler]
+            [frontend.hypha.editor-bar :as hypha-editor-bar]
             [frontend.mobile.footer :as footer]
             [frontend.mobile.util :as mobile-util]
             [frontend.modules.shortcut.data-helper :as shortcut-dh]
@@ -104,6 +105,8 @@
                                 (contains? #{:all-files :all-pages :my-publishing} route-name))}
 
        (footer/footer)
+       ;; HYPHA-PATCH-030: indent/outdent buttons for the web app on a phone.
+       (hypha-editor-bar/editor-bar)
 
        (cond
          db-restoring?
