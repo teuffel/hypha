@@ -113,10 +113,12 @@
 
 (defn- ask-persist-permission!
   []
-  (p/let [persistent? (.persist js/navigator.storage)]
-    (if persistent?
-      (log/info :storage-persistent "Storage will not be cleared unless from explicit user action")
-      (log/warn :opfs-storage-may-be-cleared "OPFS storage may be cleared by the browser under storage pressure."))))
+  (-> (p/let [persistent? (.persist js/navigator.storage)]
+        (if persistent?
+          (log/info :storage-persistent "Storage will not be cleared unless from explicit user action")
+          (log/warn :opfs-storage-may-be-cleared "OPFS storage may be cleared by the browser under storage pressure.")))
+      (p/catch (fn [error]
+                 (log/warn :storage-persist-failed error)))))
 
 (defn get-route-data
   [route-match]
@@ -238,7 +240,9 @@
                    _ (state/pub-event! [:rtc/sync-app-state])
                    _ (log/info "init worker spent" (str (- (util/time-ms) t1) "ms"))
                    _ (sync-ui-state!)
-                   _ (ask-persist-permission!)
+                   ;; Not awaited: Firefox asks the user, and the promise stays
+                   ;; pending until they answer, which would hold up the start.
+                   _ (do (ask-persist-permission!) nil)
                    _ (state/pub-event! [:graph/sync-context])]
              (ldb/register-transact-fn!
               (fn worker-transact!
