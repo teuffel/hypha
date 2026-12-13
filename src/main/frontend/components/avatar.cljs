@@ -34,9 +34,14 @@
    (when (some? name)
      (let [name (string/trim (str name))]
        (when-not (string/blank? name)
-         (let [letters (graphemes name)]
-           (-> (string/join (take (fallback-grapheme-count letters n)
-                                  letters))
+         (let [letters (graphemes name)
+               words (string/split name #"\s+")]
+           (-> (if (and (= 2 n) (next words) (latin-or-number? (first letters)))
+                 ;; HYPHA-PATCH-032: a name of several words gives the first
+                 ;; letters of its first and last word ("Ada Lovelace" -> "AL").
+                 (str (first letters) (first (graphemes (last words))))
+                 (string/join (take (fallback-grapheme-count letters n)
+                                    letters)))
                string/upper-case)))))))
 
 (hsx/defc user-avatar

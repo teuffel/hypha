@@ -11,3 +11,9 @@
   (testing "other non-Latin names do not use arbitrary first two characters"
     (is (= "А" (avatar/initials "Алексей")))))
 
+
+(deftest initials-uses-first-and-last-word-for-latin-names-with-spaces
+  (is (= "AM" (avatar/initials "Alexander Manteuffel")))
+  (is (= "AL" (avatar/initials "Augusta Ada Lovelace")))
+  (testing "a one-letter fallback keeps the first letter"
+    (is (= "A" (avatar/initials "Alexander Manteuffel" 1)))))

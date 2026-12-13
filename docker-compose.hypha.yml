@@ -47,6 +47,10 @@ services:
       HYPHA_COOKIE_SECURE: ${HYPHA_COOKIE_SECURE:-}
       # Optional: extend the JWT lifetime, default 30d.
       HYPHA_JWT_TTL: ${HYPHA_JWT_TTL:-30d}
+      # Optional: name and mail address the app shows for the signed-in
+      # user (menu, avatar initials, collaborators). Display only.
+      HYPHA_USERNAME: ${HYPHA_USERNAME:-hypha-user}
+      HYPHA_USER_EMAIL: ${HYPHA_USER_EMAIL:-user@hypha.local}
       # Plugin-assets origin (separate from the app origin — do not merge).
       # Port mode (default): the browser uses <app hostname>:<this port>.
       HYPHA_PLUGIN_PUBLIC_PORT: ${HYPHA_PLUGIN_HOST_PORT:-3010}
