@@ -52,6 +52,25 @@ set `HYPHA_COOKIE_SECURE=true` and `HYPHA_JWT_ISSUER=https://your.host` in
 If you use marketplace plugins, also give the plugin listener its own
 hostname — see [Plugin origin](#plugin-origin).
 
+## Your name in the app
+
+By default the app shows the signed-in user as `hypha-user` (avatar `HY`).
+Set your own name and mail address in `.env` and restart the container:
+
+```
+HYPHA_USERNAME=Ada Lovelace
+HYPHA_USER_EMAIL=ada@example.com
+```
+
+Reload the app afterwards. The name appears in the "..." menu, as avatar
+initials (`AL`) and in the collaborators list. It is display only: the
+user's identity is `HYPHA_USER_UUID`, which stays as it is. The user page
+that already exists in a graph keeps its old title (`hypha-user`); rename
+it in the app if you want blocks to show the new name as their author.
+
+The help panel ("?" at the bottom right) also shows how much disk space the
+data directory takes on the server.
+
 ## Plugin origin
 
 Marketplace plugins are third-party code that runs in iframes. Hypha proxies

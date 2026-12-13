@@ -820,6 +820,8 @@
  :hypha.capture/insert-failed "Einige Erfassungen konnten nicht in den Graphen eingefügt werden. Hypha versucht es beim nächsten Start erneut."
  :hypha.capture/waiting-for-graph "Die Erfassung ist gespeichert und wird eingefügt, sobald ein Graph geöffnet ist."
 
+ :hypha.storage/server-usage "Daten auf dem Server: {1}"
+
  :icon/emojis-count "Emojis ({1})"
  :icon/icons-count "Icons ({1})"
  :icon/matched-count "Treffer ({1})"

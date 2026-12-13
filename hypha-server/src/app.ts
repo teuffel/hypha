@@ -25,6 +25,7 @@ import { proxyRoute } from "./proxy.js";
 import { installUpgradeGuard } from "./upgrade-guard.js";
 import { captureRoute } from "./routes/capture.js";
 import { manifestRoute } from "./routes/manifest.js";
+import { storageRoute } from "./routes/storage.js";
 import { staticsRoute, type PluginFrontendLocation } from "./statics.js";
 import { PluginCache } from "./plugin-cache.js";
 import { pluginMarketRoute } from "./routes/plugin-market.js";
@@ -135,6 +136,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   await app.register(jwksRoute, { config: opts.config });
   await app.register(manifestRoute);
   await app.register(captureRoute, { config: opts.config });
+  await app.register(storageRoute, { config: opts.config, sessions });
 
   if (opts.syncUpstreamUrl) {
     await app.register(proxyRoute, { upstreamUrl: opts.syncUpstreamUrl });

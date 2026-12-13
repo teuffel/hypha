@@ -23,7 +23,9 @@
             [frontend.handler.editor.format :as editor-format]
             [frontend.handler.route :as route-handler]
             [frontend.handler.user :as user-handler]
+            [frontend.hypha.config :as hypha-config]
             [frontend.hypha.editor-bar :as hypha-editor-bar]
+            [frontend.hypha.storage :as hypha-storage]
             [frontend.mobile.footer :as footer]
             [frontend.mobile.util :as mobile-util]
             [frontend.modules.shortcut.data-helper :as shortcut-dh]
@@ -313,7 +315,10 @@
    [:div.ft.pl-11.pb-3.flex.flex-col.gap-1
     [:span.opacity.text-xs.opacity-30 "Logseq " version]
     (when-let [revision (not-empty (build-version/revision))]
-      [:span.opacity.text-xs.opacity-30 (t :help/revision revision)])]])
+      [:span.opacity.text-xs.opacity-30 (t :help/revision revision)])
+    ;; HYPHA-PATCH-031: disk space of the server's data directory.
+    (when hypha-config/hypha-mode?
+      (hypha-storage/server-usage))]])
 
 (hsx/defc help-button
   []

@@ -942,6 +942,8 @@
  :hypha.login/show-access-code "Show access code"
  :hypha.login/too-many-attempts "Too many attempts. Try again in {1} s."
 
+ :hypha.storage/server-usage "Server data: {1}"
+
  :icon/emojis-count "Emojis ({1})"
  :icon/icons-count "Icons ({1})"
  :icon/matched-count "Matched ({1})"

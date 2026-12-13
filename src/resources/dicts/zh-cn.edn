@@ -942,6 +942,8 @@
  :hypha.login/show-access-code "显示访问码"
  :hypha.login/too-many-attempts "尝试次数过多，请在 {1} 秒后重试。"
 
+ :hypha.storage/server-usage "服务器数据：{1}"
+
  :icon/emojis-count "表情符号（{1}）"
  :icon/icons-count "图标（{1}）"
  :icon/matched-count "匹配结果（{1}）"
