@@ -109,18 +109,23 @@
 
 (defn- use-unbound-remote-graph
   "The remote graph that carries `repo`'s name while the local db is not
-  bound to it, or nil. Asked again whenever the remote list changes and
-  after an upload or download: both end with the local db bound."
+  bound to it, or nil. Asked once the graph is open, and again whenever the
+  remote list changes and after an upload or download: both end with the
+  local db bound."
   [repo]
   (let [rtc-graphs (rfx/use-sub [:rtc/graphs])
         downloading? (boolean (rfx/use-sub [:rtc/downloading-graph-uuid]))
         uploading? (boolean (rfx/use-sub [:rtc/uploading?]))
+        ;; The worker answers "no graph id" while the graph is not open yet,
+        ;; which would flag every synced graph. :db/restoring? is nil before
+        ;; the first restore and false once it is done.
+        restored? (false? (rfx/use-sub [:db/restoring?]))
         db-worker-ready? (hooks/use-atom-value state/db-worker-ready?)
         [remote set-remote!] (hooks/use-state nil)]
     (hooks/use-effect!
      (fn []
        (set-remote! nil)
-       (when (and repo db-worker-ready? (not downloading?) (not uploading?))
+       (when (and repo db-worker-ready? restored? (not downloading?) (not uploading?))
          (let [cancelled? (atom false)]
            (-> (rtc-handler/<unbound-remote-graph repo)
                (p/then (fn [remote']
@@ -129,7 +134,7 @@
                (p/catch (fn [e]
                           (log/error :graph.rebind/check-failed {:repo repo :error e}))))
            #(reset! cancelled? true))))
-     [repo rtc-graphs db-worker-ready? downloading? uploading?])
+     [repo rtc-graphs db-worker-ready? restored? downloading? uploading?])
     remote))
 
 (hsx/defc connect-remote-graph-button
